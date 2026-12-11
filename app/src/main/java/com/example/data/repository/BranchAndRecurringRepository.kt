@@ -1,0 +1,327 @@
+package com.example.data.repository
+
+import androidx.room.withTransaction
+import com.example.data.local.MizanDatabase
+import com.example.data.local.entity.AuditLogEntity
+import com.example.data.local.entity.BranchEntity
+import com.example.data.local.entity.InstallmentItemEntity
+import com.example.data.local.entity.InstallmentPlanEntity
+import com.example.data.local.entity.RecurringInvoiceTemplateEntity
+import com.example.domain.model.InvoiceLineCommand
+import com.example.domain.model.InvoiceType
+import com.example.domain.model.PaymentMethod
+import com.example.domain.model.PostInvoiceCommand
+import com.example.domain.model.PostVoucherCommand
+import com.example.domain.model.VoucherType
+import com.example.domain.money.OperationRequestHashGuard
+import java.time.Instant
+import java.time.LocalDate
+import java.util.UUID
+
+/**
+ * Pure exact integer installment splitter — zero Float/Double.
+ * Places any remainder minor units on the final installment so the exact sum always equals totalAmountMinor.
+ */
+object InstallmentMath {
+    fun splitExactMinor(totalAmountMinor: Long, count: Int): List<Long> {
+        require(totalAmountMinor > 0L) { "إجمالي الأقساط يجب أن يكون أكبر من الصفر" }
+        require(count in 2..60) { "عدد الأقساط يجب أن يكون بين 2 و 60" }
+        val base = totalAmountMinor / count.toLong()
+        val remainder = totalAmountMinor - (base * count.toLong())
+        return List(count) { idx ->
+            if (idx == count - 1) base + remainder else base
+        }
+    }
+}
+
+class BranchAndRecurringRepository(
+    private val db: MizanDatabase,
+    private val commercialRepository: CommercialRepository
+) {
+    // --- Multi-Branch Management ---
+    suspend fun createBranch(
+        companyId: String,
+        code: String,
+        nameAr: String,
+        nameEn: String,
+        city: String,
+        phone: String,
+        managerName: String
+    ): BranchEntity {
+        val cleanName = nameAr.trim()
+        require(cleanName.isNotBlank()) { "يرجى إدخال اسم الفرع" }
+        val existing = db.growthDao().getBranches(companyId)
+        val cleanCode = code.trim().uppercase().ifBlank {
+            "B${(existing.size + 1).toString().padStart(2, '0')}"
+        }
+        val branch = BranchEntity(
+            id = "br-${UUID.randomUUID().toString().take(8)}",
+            companyId = companyId,
+            code = cleanCode,
+            nameAr = cleanName,
+            nameEn = nameEn.trim().ifBlank { cleanName },
+            city = city.trim(),
+            phone = phone.trim(),
+            managerName = managerName.trim(),
+            isMain = existing.isEmpty(),
+            isActive = true,
+            createdAt = Instant.now().toString()
+        )
+        db.growthDao().insertBranch(branch)
+        return branch
+    }
+
+    // --- Recurring Invoice Templates ---
+    suspend fun createRecurringTemplate(
+        companyId: String,
+        branchId: String?,
+        titleAr: String,
+        partyId: String,
+        invoiceType: String,
+        frequency: String,
+        currencyCode: String,
+        itemId: String?,
+        warehouseId: String?,
+        lineDescription: String,
+        qtyScaled: Long,
+        unitPriceMinor: Long,
+        taxRateBps: Int,
+        firstRunDate: String
+    ): RecurringInvoiceTemplateEntity {
+        require(titleAr.trim().isNotBlank()) { "يرجى إدخال عنوان الفاتورة الدورية" }
+        require(unitPriceMinor > 0L) { "السعر يجب أن يكون أكبر من الصفر" }
+        val template = RecurringInvoiceTemplateEntity(
+            id = "rec-${UUID.randomUUID().toString().take(8)}",
+            companyId = companyId,
+            branchId = branchId,
+            titleAr = titleAr.trim(),
+            partyId = partyId,
+            invoiceType = invoiceType,
+            frequency = frequency,
+            currencyCode = currencyCode,
+            itemId = itemId,
+            warehouseId = warehouseId,
+            lineDescription = lineDescription.trim().ifBlank { titleAr.trim() },
+            qtyScaled = qtyScaled.coerceAtLeast(100L),
+            unitPriceMinor = unitPriceMinor,
+            taxRateBps = taxRateBps.coerceIn(0, 5000),
+            nextRunDate = firstRunDate,
+            lastRunDate = null,
+            runsCompleted = 0,
+            isActive = true,
+            createdAt = Instant.now().toString()
+        )
+        db.growthDao().insertRecurringTemplate(template)
+        return template
+    }
+
+    suspend fun toggleRecurringActive(template: RecurringInvoiceTemplateEntity) {
+        db.growthDao().updateRecurringTemplate(template.copy(isActive = !template.isActive))
+    }
+
+    /**
+     * Issues a real double-entry invoice from a recurring template and advances nextRunDate cleanly.
+     */
+    suspend fun executeRecurringTemplateNow(
+        template: RecurringInvoiceTemplateEntity,
+        fiscalPeriodId: String,
+        actorUserId: String
+    ): String {
+        val runDate = LocalDate.now()
+        val dueDate = runDate.plusDays(15)
+        val invType = if (template.invoiceType == "purchase") InvoiceType.PURCHASE else InvoiceType.SALES
+        val requestHash = OperationRequestHashGuard.hashRecurringExecution(
+            companyId = template.companyId,
+            templateId = template.id,
+            dueDate = runDate.toString(),
+            partyId = template.partyId,
+            currencyCode = template.currencyCode,
+            amountMinor = template.unitPriceMinor
+        )
+        val invoice = commercialRepository.postInvoice(
+            PostInvoiceCommand(
+                companyId = template.companyId,
+                invoiceType = invType,
+                partyId = template.partyId,
+                fiscalPeriodId = fiscalPeriodId,
+                issueDate = runDate.toString(),
+                dueDate = dueDate.toString(),
+                currencyCode = template.currencyCode,
+                exchangeRate = "1.000000",
+                paymentMethod = PaymentMethod.CREDIT,
+                settlementAccountId = null,
+                notes = "فاتورة دورية: ${template.titleAr}",
+                idempotencyKey = "rec-run-${template.id}-${template.runsCompleted + 1}-${runDate}",
+                actorUserId = actorUserId,
+                lines = listOf(
+                    InvoiceLineCommand(
+                        itemId = template.itemId,
+                        warehouseId = template.warehouseId,
+                        description = template.lineDescription,
+                        qtyScaled = template.qtyScaled,
+                        unitPriceMinor = template.unitPriceMinor,
+                        discountMinor = 0L,
+                        taxRateBps = template.taxRateBps
+                    )
+                )
+            )
+        )
+        val nextDate = when (template.frequency) {
+            "weekly" -> runDate.plusWeeks(1)
+            "quarterly" -> runDate.plusMonths(3)
+            "yearly" -> runDate.plusYears(1)
+            else -> runDate.plusMonths(1)
+        }
+        db.withTransaction {
+            db.growthDao().updateRecurringTemplate(
+                template.copy(
+                    lastRunDate = runDate.toString(),
+                    nextRunDate = nextDate.toString(),
+                    runsCompleted = template.runsCompleted + 1
+                )
+            )
+            db.ledgerDao().insertAuditLog(
+                AuditLogEntity(
+                    id = "aud-${UUID.randomUUID()}",
+                    companyId = template.companyId,
+                    actorUserId = actorUserId,
+                    action = "execute_recurring_template",
+                    entityTable = "recurring_invoice_templates",
+                    entityId = template.id,
+                    summary = "${invoice.invoiceNumber} | hash=${requestHash.take(16)}",
+                    createdAt = Instant.now().toString()
+                )
+            )
+        }
+        return invoice.invoiceNumber
+    }
+
+    // --- Installment Schedules ---
+    suspend fun createInstallmentPlan(
+        companyId: String,
+        branchId: String?,
+        invoiceId: String?,
+        partyId: String,
+        currencyCode: String,
+        totalAmountMinor: Long,
+        installmentCount: Int,
+        startDateIso: String
+    ): InstallmentPlanEntity {
+        val amounts = InstallmentMath.splitExactMinor(totalAmountMinor, installmentCount)
+        val start = try { LocalDate.parse(startDateIso) } catch (_: Exception) { LocalDate.now() }
+        val planId = "inst-${UUID.randomUUID().toString().take(8)}"
+        val planNo = "PLAN-${UUID.randomUUID().toString().take(5).uppercase()}"
+        val nowIso = Instant.now().toString()
+
+        val plan = InstallmentPlanEntity(
+            id = planId,
+            companyId = companyId,
+            branchId = branchId,
+            invoiceId = invoiceId,
+            partyId = partyId,
+            planNumber = planNo,
+            currencyCode = currencyCode,
+            totalAmountMinor = totalAmountMinor,
+            paidAmountMinor = 0L,
+            installmentCount = installmentCount,
+            startDate = start.toString(),
+            status = "active",
+            createdAt = nowIso
+        )
+
+        val items = amounts.mapIndexed { idx, amt ->
+            InstallmentItemEntity(
+                id = "inst-it-${UUID.randomUUID().toString().take(8)}",
+                companyId = companyId,
+                planId = planId,
+                installmentNo = idx + 1,
+                dueDate = start.plusMonths(idx.toLong()).toString(),
+                amountMinor = amt,
+                paidMinor = 0L,
+                status = "pending"
+            )
+        }
+
+        db.withTransaction {
+            db.growthDao().insertInstallmentPlan(plan)
+            db.growthDao().insertInstallmentItems(items)
+        }
+        return plan
+    }
+
+    /**
+     * Collects an installment by posting a real double-entry Receipt Voucher (Debit Cash/Bank, Credit AR)
+     * and updating the installment item & parent plan balances atomically.
+     */
+    suspend fun collectInstallment(
+        plan: InstallmentPlanEntity,
+        item: InstallmentItemEntity,
+        fiscalPeriodId: String,
+        treasuryAccountId: String,
+        arAccountId: String,
+        actorUserId: String
+    ): String {
+        require(item.status != "paid") { "تم تحصيل هذا القسط مسبقاً" }
+        val today = LocalDate.now().toString()
+        val requestHash = OperationRequestHashGuard.hashInstallmentCollection(
+            companyId = plan.companyId,
+            planId = plan.id,
+            itemId = item.id,
+            installmentNo = item.installmentNo,
+            dueDate = item.dueDate,
+            currencyCode = plan.currencyCode,
+            amountMinor = item.amountMinor,
+            treasuryAccountId = treasuryAccountId
+        )
+        val voucher = commercialRepository.postVoucher(
+            PostVoucherCommand(
+                companyId = plan.companyId,
+                voucherType = VoucherType.RECEIPT,
+                voucherDate = today,
+                fiscalPeriodId = fiscalPeriodId,
+                treasuryAccountId = treasuryAccountId,
+                counterpartyAccountId = arAccountId,
+                partyId = plan.partyId,
+                currencyCode = plan.currencyCode,
+                exchangeRate = "1.000000",
+                amountMinor = item.amountMinor,
+                description = "تحصيل القسط رقم ${item.installmentNo} من خطة الأقساط ${plan.planNumber}",
+                idempotencyKey = "inst-pay-${item.id}",
+                actorUserId = actorUserId
+            )
+        )
+
+        db.withTransaction {
+            val nowIso = Instant.now().toString()
+            db.growthDao().updateInstallmentItem(
+                item.copy(
+                    paidMinor = item.amountMinor,
+                    status = "paid",
+                    voucherId = voucher.id,
+                    paidAt = nowIso
+                )
+            )
+            val updatedPaid = plan.paidAmountMinor + item.amountMinor
+            val newStatus = if (updatedPaid >= plan.totalAmountMinor) "completed" else "active"
+            db.growthDao().updateInstallmentPlan(
+                plan.copy(
+                    paidAmountMinor = updatedPaid,
+                    status = newStatus
+                )
+            )
+            db.ledgerDao().insertAuditLog(
+                AuditLogEntity(
+                    id = "aud-${UUID.randomUUID()}",
+                    companyId = plan.companyId,
+                    actorUserId = actorUserId,
+                    action = "collect_installment",
+                    entityTable = "installment_items",
+                    entityId = item.id,
+                    summary = "${plan.planNumber} #${item.installmentNo} -> ${voucher.voucherNumber} | hash=${requestHash.take(16)}",
+                    createdAt = nowIso
+                )
+            )
+        }
+        return voucher.voucherNumber
+    }
+}
