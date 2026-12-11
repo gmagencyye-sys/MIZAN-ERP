@@ -7,12 +7,14 @@ import com.example.data.local.entity.BranchEntity
 import com.example.data.local.entity.InstallmentItemEntity
 import com.example.data.local.entity.InstallmentPlanEntity
 import com.example.data.local.entity.RecurringInvoiceTemplateEntity
+import com.example.domain.inventory.WarehouseManagementRules
 import com.example.domain.model.InvoiceLineCommand
 import com.example.domain.model.InvoiceType
 import com.example.domain.model.PaymentMethod
 import com.example.domain.model.PostInvoiceCommand
 import com.example.domain.model.PostVoucherCommand
 import com.example.domain.model.VoucherType
+import com.example.domain.money.LedgerConstraintException
 import com.example.domain.money.OperationRequestHashGuard
 import java.time.Instant
 import java.time.LocalDate
@@ -87,9 +89,15 @@ class BranchAndRecurringRepository(
         unitPriceMinor: Long,
         taxRateBps: Int,
         firstRunDate: String
-    ): RecurringInvoiceTemplateEntity {
+    ): RecurringInvoiceTemplateEntity = db.withTransaction {
         require(titleAr.trim().isNotBlank()) { "يرجى إدخال عنوان الفاتورة الدورية" }
         require(unitPriceMinor > 0L) { "السعر يجب أن يكون أكبر من الصفر" }
+        val normalizedWarehouseId = warehouseId?.trim()?.ifBlank { null }
+        if (normalizedWarehouseId != null) {
+            val wh = db.commercialDao().getWarehouseById(companyId, normalizedWarehouseId)
+                ?: throw LedgerConstraintException("23503", "Warehouse '$normalizedWarehouseId' not found.")
+            WarehouseManagementRules.ensureWarehouseActiveForPosting(wh, "recurring invoice template")
+        }
         val template = RecurringInvoiceTemplateEntity(
             id = "rec-${UUID.randomUUID().toString().take(8)}",
             companyId = companyId,
@@ -100,7 +108,7 @@ class BranchAndRecurringRepository(
             frequency = frequency,
             currencyCode = currencyCode,
             itemId = itemId,
-            warehouseId = warehouseId,
+            warehouseId = normalizedWarehouseId,
             lineDescription = lineDescription.trim().ifBlank { titleAr.trim() },
             qtyScaled = qtyScaled.coerceAtLeast(100L),
             unitPriceMinor = unitPriceMinor,
@@ -112,7 +120,7 @@ class BranchAndRecurringRepository(
             createdAt = Instant.now().toString()
         )
         db.growthDao().insertRecurringTemplate(template)
-        return template
+        template
     }
 
     suspend fun toggleRecurringActive(template: RecurringInvoiceTemplateEntity) {
@@ -127,6 +135,11 @@ class BranchAndRecurringRepository(
         fiscalPeriodId: String,
         actorUserId: String
     ): String {
+        template.warehouseId?.takeIf { it.isNotBlank() }?.let { whId ->
+            val wh = db.commercialDao().getWarehouseById(template.companyId, whId)
+                ?: throw LedgerConstraintException("23503", "Warehouse '$whId' not found.")
+            WarehouseManagementRules.ensureWarehouseActiveForPosting(wh, "recurring invoice execution")
+        }
         val runDate = LocalDate.now()
         val dueDate = runDate.plusDays(15)
         val invType = if (template.invoiceType == "purchase") InvoiceType.PURCHASE else InvoiceType.SALES

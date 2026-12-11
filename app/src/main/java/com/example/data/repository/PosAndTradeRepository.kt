@@ -12,6 +12,7 @@ import com.example.data.local.entity.InvoiceLineEntity
 import com.example.data.local.entity.TradeOrderEntity
 import com.example.data.local.entity.TradeOrderLineEntity
 import com.example.data.local.entity.UnitOfMeasureEntity
+import com.example.domain.inventory.WarehouseManagementRules
 import com.example.domain.model.CreateTradeOrderCommand
 import com.example.domain.model.CreditDebitNoteType
 import com.example.domain.model.InvoiceLineCommand
@@ -350,6 +351,11 @@ class PosAndTradeRepository(
         var taxTotal = 0L
 
         val builtLines = command.lines.mapIndexed { idx, l ->
+            l.warehouseId?.takeIf { it.isNotBlank() }?.let { whId ->
+                val wh = commercialDao.getWarehouseById(command.companyId, whId)
+                    ?: throw LedgerConstraintException("23503", "Line ${idx + 1}: warehouse '$whId' not found.")
+                WarehouseManagementRules.ensureWarehouseActiveForPosting(wh, "trade order")
+            }
             val uom = enterpriseDao.getUnitOfMeasure(command.companyId, l.uomCode)
             val baseQtyScaled = if (uom != null) {
                 convertUomQtyScaled(l.qtyScaled, uom.numerator, uom.denominator)

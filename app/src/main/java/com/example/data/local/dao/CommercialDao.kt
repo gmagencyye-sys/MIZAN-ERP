@@ -75,6 +75,9 @@ interface CommercialDao {
     @Query("SELECT COUNT(*) FROM warehouse_stock WHERE companyId = :companyId AND warehouseId = :warehouseId AND qtyScaled != 0")
     suspend fun countNonZeroStockRowsForWarehouse(companyId: String, warehouseId: String): Int
 
+    @Query("SELECT COUNT(*) FROM warehouse_stock WHERE companyId = :companyId AND warehouseId = :warehouseId AND qtyScaled < 0")
+    suspend fun countNegativeStockRowsForWarehouse(companyId: String, warehouseId: String): Int
+
     @Query("DELETE FROM warehouse_stock WHERE companyId = :companyId AND warehouseId = :warehouseId AND qtyScaled = 0")
     suspend fun deleteZeroStockRowsForWarehouse(companyId: String, warehouseId: String)
 
@@ -89,6 +92,38 @@ interface CommercialDao {
 
     @Query("SELECT COUNT(*) FROM stock_count_sessions WHERE companyId = :companyId AND warehouseId = :warehouseId")
     suspend fun countStockCountSessionsForWarehouse(companyId: String, warehouseId: String): Int
+
+    @Query("SELECT COUNT(*) FROM trade_order_lines WHERE companyId = :companyId AND warehouseId = :warehouseId")
+    suspend fun countTradeOrderLinesForWarehouse(companyId: String, warehouseId: String): Int
+
+    @Query("SELECT COUNT(*) FROM recurring_invoice_templates WHERE companyId = :companyId AND warehouseId = :warehouseId")
+    suspend fun countRecurringTemplatesForWarehouse(companyId: String, warehouseId: String): Int
+
+    @Query(
+        "SELECT COUNT(*) FROM stock_count_sessions " +
+            "WHERE companyId = :companyId AND warehouseId = :warehouseId AND status IN ('draft', 'counting', 'pending_approval')"
+    )
+    suspend fun countOpenStockCountSessionsForWarehouse(companyId: String, warehouseId: String): Int
+
+    @Query(
+        "SELECT COUNT(DISTINCT i.id) FROM invoices i " +
+            "INNER JOIN invoice_lines il ON i.companyId = il.companyId AND i.id = il.invoiceId " +
+            "WHERE il.companyId = :companyId AND il.warehouseId = :warehouseId AND i.status = 'draft'"
+    )
+    suspend fun countDraftInvoicesForWarehouse(companyId: String, warehouseId: String): Int
+
+    @Query(
+        "SELECT COUNT(DISTINCT o.id) FROM trade_orders o " +
+            "INNER JOIN trade_order_lines ol ON o.companyId = ol.companyId AND o.id = ol.orderId " +
+            "WHERE ol.companyId = :companyId AND ol.warehouseId = :warehouseId AND o.status IN ('draft', 'confirmed')"
+    )
+    suspend fun countOpenTradeOrdersForWarehouse(companyId: String, warehouseId: String): Int
+
+    @Query(
+        "SELECT COUNT(*) FROM recurring_invoice_templates " +
+            "WHERE companyId = :companyId AND warehouseId = :warehouseId AND isActive = 1"
+    )
+    suspend fun countActiveRecurringTemplatesForWarehouse(companyId: String, warehouseId: String): Int
 
     // --- Inventory Items & Stock ---
     @Query("SELECT * FROM inventory_items WHERE companyId = :companyId ORDER BY sku ASC")

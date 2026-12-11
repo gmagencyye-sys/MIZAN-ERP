@@ -396,7 +396,7 @@ fun AiInvoiceScannerSheet(
                                             lines = listOf(
                                                 InvoiceLineCommand(
                                                     itemId = null,
-                                                    warehouseId = state.commercial.warehouses.firstOrNull()?.id,
+                                                    warehouseId = state.commercial.warehouses.firstOrNull { it.isActive }?.id,
                                                     description = editableNotes.ifBlank { data.supplierName },
                                                     qtyScaled = 100L,
                                                     unitPriceMinor = confirmedTotalMinor,

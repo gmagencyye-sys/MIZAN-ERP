@@ -176,6 +176,11 @@ class CommercialRepository(
             if (l.freeQtyScaled < 0L) throw LedgerConstraintException("23514", "Line ${idx + 1}: free quantity cannot be negative.")
             if (l.unitPriceMinor < 0L) throw LedgerConstraintException("23514", "Line ${idx + 1}: unit price cannot be negative.")
             if (l.lineChargeMinor < 0L) throw LedgerConstraintException("23514", "Line ${idx + 1}: line charge cannot be negative.")
+            l.warehouseId?.takeIf { it.isNotBlank() }?.let { whId ->
+                val wh = commercialDao.getWarehouseById(command.companyId, whId)
+                    ?: throw LedgerConstraintException("23503", "Line ${idx + 1}: warehouse '$whId' not found.")
+                WarehouseManagementRules.ensureWarehouseActiveForPosting(wh, "invoice draft")
+            }
             val gross = MoneyEngine.computeLineGrossMinor(l.qtyScaled, l.unitPriceMinor)
             val taxable = MoneyEngine.safeAdd(gross, MoneyEngine.safeNegate(l.discountMinor))
             if (taxable < 0L) throw LedgerConstraintException("23514", "Line ${idx + 1}: discount cannot exceed line gross.")
@@ -365,6 +370,11 @@ class CommercialRepository(
 
             val item = l.itemId?.let { commercialDao.getInventoryItemById(command.companyId, it) }
             if (item != null) lineItemsByLineNo[idx + 1] = item
+            l.warehouseId?.takeIf { it.isNotBlank() }?.let { whId ->
+                val wh = commercialDao.getWarehouseById(command.companyId, whId)
+                    ?: throw LedgerConstraintException("23503", "Line ${idx + 1}: warehouse '$whId' not found.")
+                WarehouseManagementRules.ensureWarehouseActiveForPosting(wh, "invoice posting")
+            }
 
             val resolvedTaxRate = l.taxRateId?.let { id -> taxRates.firstOrNull { it.id == id } }
                 ?: taxRates.firstOrNull { it.rateBps == l.taxRateBps && it.taxAccountId != null }

@@ -64,3 +64,20 @@
 - **مخرجات بناء تلقائية من بيئة Gradle/Build (ليست تعديلات كود يدوية):**
   - `.build-outputs/app-debug.apk` — محدّث تلقائياً بواسطة `compile_applet`
   - `.env` (`1` بايت) — أُنشئ تلقائياً بواسطة خطوة البناء
+
+---
+
+## الدفعة 1 — حزمة التحصين والتحقق النهائي (`Batch 1 Final Hardening`)
+
+- **التاريخ (UTC):** `2026-12-11`
+- **تقرير التحصين الكامل:** `docs/phase1/BATCH1_HARDENING_REPORT.md`
+- **لقطة البصمات بعد التحصين (خالية من `.build-outputs/` و`.env`):** `docs/phase1/BATCH1_HARDENING_POST_SHA256.json`
+- **الحالة:** مكتملة وجاهزة لإعادة المراجعة المستقلة (`READY FOR INDEPENDENT RE-REVIEW`) — متوقفة قبل الدفعة 2.
+
+### ملخص التحصينات المنفّذة
+1. **عزل المنشآت والعضوية الحية:** فرض `ensureCompanyExists` و`requireAuthorizedMember` مع إعادة قراءة `company_members` داخل `db.withTransaction` لجميع عمليات CRUD.
+2. **الحذف المرجعي (7 جداول) والأرشفة والتعديل:** تغطية `trade_order_lines` و`recurring_invoice_templates` إلى جانب الجداول الخمسة السابقة، منع الأرشفة مع العمليات المفتوحة (`WAREHOUSE_HAS_PENDING_OPERATIONS`)، منع تعديل المستودع المؤرشف (`WAREHOUSE_ARCHIVED_EDIT_FORBIDDEN`) ومنع تعطيل `allowNegativeStock` مع وجود رصيد سالب (`WAREHOUSE_HAS_NEGATIVE_STOCK`)، والتقاط `SQLiteConstraintException` → `409_DUPLICATE_CODE`.
+3. **إغلاق مسارات الترحيل والواجهات للمستودع المؤرشف:** `submitStockCountForApproval`, `postApprovedStockCountInternal`, `saveInvoiceDraft`, `postInvoice` (لكل `warehouseId != null`), `ImportStagingRepository.commitItemsImport`, `PosAndTradeRepository.createTradeOrder`, `BranchAndRecurringRepository.(create|execute)RecurringTemplate*`، وتصفية قوائم الواجهة في الفواتير وأوامر التجارة وPOS وماسح AI والقوالب الدورية، زائد إصلاح `isPostable` في `resolveInventoryVarianceAccountId`.
+4. **تجربة المستخدم:** عرض الأخطاء داخل النوافذ الحوارية، مؤشر تحميل + قفل `AtomicBoolean` لمنع الإرسال المزدوج، `rememberSaveable` للبقاء عند تدوير الشاشة، و`suggestNextCode` غير المتصادم.
+5. **الاختبارات الفعلية:** **`87 / 87 PASS`** (`12` حزمة، `0` فشل)، تشمل **8** اختبارات Room/SQLite/13 Triggers/Concurrency/Multi-Tenant/E2E حقيقية و**4** اختبارات Jetpack Compose UI + `StateRestorationTester` عبر Robolectric SDK 36. (`DEVICE VERIFIED = NOT VERIFIED` لعدم توفر محاكي/ADB في الحاوية).
+

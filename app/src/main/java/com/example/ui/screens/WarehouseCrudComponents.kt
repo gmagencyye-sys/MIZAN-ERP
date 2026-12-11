@@ -32,6 +32,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -47,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,7 +88,8 @@ internal fun WarehousesTabContent(
     onRequestDelete: (WarehouseEntity) -> Unit
 ) {
     val semantic = LocalMizanSemanticColors.current
-    var filter by remember { mutableStateOf(WarehouseFilter.ALL) }
+    var filterName by rememberSaveable { mutableStateOf(WarehouseFilter.ALL.name) }
+    val filter = WarehouseFilter.entries.firstOrNull { it.name == filterName } ?: WarehouseFilter.ALL
     val branchMap = remember(branches) { branches.associateBy { it.id } }
 
     val activeCount = remember(warehouses) { warehouses.count { it.isActive } }
@@ -171,7 +174,7 @@ internal fun WarehousesTabContent(
             ) {
                 FilterChip(
                     selected = filter == WarehouseFilter.ALL,
-                    onClick = { filter = WarehouseFilter.ALL },
+                    onClick = { filterName = WarehouseFilter.ALL.name },
                     label = { Text(strings.pick("الكل (${warehouses.size})", "All (${warehouses.size})")) },
                     modifier = Modifier
                         .heightIn(min = 48.dp)
@@ -179,7 +182,7 @@ internal fun WarehousesTabContent(
                 )
                 FilterChip(
                     selected = filter == WarehouseFilter.ACTIVE,
-                    onClick = { filter = WarehouseFilter.ACTIVE },
+                    onClick = { filterName = WarehouseFilter.ACTIVE.name },
                     label = { Text(strings.pick("النشطة ($activeCount)", "Active ($activeCount)")) },
                     modifier = Modifier
                         .heightIn(min = 48.dp)
@@ -187,7 +190,7 @@ internal fun WarehousesTabContent(
                 )
                 FilterChip(
                     selected = filter == WarehouseFilter.ARCHIVED,
-                    onClick = { filter = WarehouseFilter.ARCHIVED },
+                    onClick = { filterName = WarehouseFilter.ARCHIVED.name },
                     label = { Text(strings.pick("المؤرشفة ($archivedCount)", "Archived ($archivedCount)")) },
                     modifier = Modifier
                         .heightIn(min = 48.dp)
@@ -403,6 +406,7 @@ private fun WarehouseCard(
                 ) {
                     OutlinedButton(
                         onClick = onEdit,
+                        enabled = warehouse.isActive,
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
@@ -452,26 +456,61 @@ private fun WarehouseCard(
 }
 
 @Composable
+private fun DialogInlineErrorBanner(message: String) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("dialog_warehouse_error")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Default.WarningAmber,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.error
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
 internal fun WarehouseEditorDialog(
     editing: WarehouseEntity?,
-    existingWarehousesCount: Int,
+    existingWarehouseCodes: List<String>,
     branches: List<BranchEntity>,
     isArabic: Boolean,
     strings: MizanStrings,
     isBusy: Boolean,
+    serverError: String? = null,
+    onClearServerError: () -> Unit = {},
     onDismiss: () -> Unit,
     onSave: (WarehouseDraft) -> Unit
 ) {
     val activeBranches = remember(branches) { branches.filter { it.isActive } }
-    var code by remember(editing?.id) {
-        mutableStateOf(editing?.code ?: "WH-${(existingWarehousesCount + 1).toString().padStart(2, '0')}")
+    val suggestedCode = remember(editing?.id, existingWarehouseCodes) {
+        editing?.code ?: WarehouseManagementRules.suggestNextCode(existingWarehouseCodes)
     }
-    var nameAr by remember(editing?.id) { mutableStateOf(editing?.nameAr ?: "") }
-    var nameEn by remember(editing?.id) { mutableStateOf(editing?.nameEn ?: "") }
-    var location by remember(editing?.id) { mutableStateOf(editing?.location ?: "") }
-    var selectedBranchId by remember(editing?.id) { mutableStateOf<String?>(editing?.branchId) }
-    var allowNegativeStock by remember(editing?.id) { mutableStateOf(editing?.allowNegativeStock ?: false) }
-    var localError by remember { mutableStateOf<String?>(null) }
+    var code by rememberSaveable(editing?.id) { mutableStateOf(suggestedCode) }
+    var nameAr by rememberSaveable(editing?.id) { mutableStateOf(editing?.nameAr ?: "") }
+    var nameEn by rememberSaveable(editing?.id) { mutableStateOf(editing?.nameEn ?: "") }
+    var location by rememberSaveable(editing?.id) { mutableStateOf(editing?.location ?: "") }
+    var selectedBranchId by rememberSaveable(editing?.id) { mutableStateOf<String?>(editing?.branchId) }
+    var allowNegativeStock by rememberSaveable(editing?.id) { mutableStateOf(editing?.allowNegativeStock ?: false) }
+    var localError by rememberSaveable(editing?.id) { mutableStateOf<String?>(null) }
 
     val branchOptions = remember(activeBranches, isArabic) {
         listOf<BranchEntity?>(null) + activeBranches
@@ -481,8 +520,9 @@ internal fun WarehouseEditorDialog(
         found?.let { "${it.code} — ${if (isArabic) it.nameAr else it.nameEn}" }
             ?: strings.pick("بدون فرع محدد (مشترك)", "No Specific Branch (Shared)")
     }
+    val displayError = localError ?: serverError
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(onDismissRequest = { if (!isBusy) onDismiss() }) {
         Surface(
             shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.surface,
@@ -511,14 +551,20 @@ internal fun WarehouseEditorDialog(
                     )
                 }
 
+                if (displayError != null) {
+                    DialogInlineErrorBanner(displayError)
+                }
+
                 OutlinedTextField(
                     value = code,
                     onValueChange = {
                         code = it
                         localError = null
+                        onClearServerError()
                     },
+                    enabled = !isBusy,
                     label = { Text(strings.pick("رمز المستودع (فريد)", "Warehouse Code (Unique)")) },
-                    placeholder = { Text("WH-02") },
+                    placeholder = { Text(suggestedCode) },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -530,7 +576,9 @@ internal fun WarehouseEditorDialog(
                     onValueChange = {
                         nameAr = it
                         localError = null
+                        onClearServerError()
                     },
+                    enabled = !isBusy,
                     label = { Text(strings.pick("اسم المستودع بالعربية", "Arabic Name")) },
                     singleLine = true,
                     modifier = Modifier
@@ -543,7 +591,9 @@ internal fun WarehouseEditorDialog(
                     onValueChange = {
                         nameEn = it
                         localError = null
+                        onClearServerError()
                     },
+                    enabled = !isBusy,
                     label = { Text(strings.pick("اسم المستودع بالإنجليزية", "English Name")) },
                     singleLine = true,
                     modifier = Modifier
@@ -556,7 +606,9 @@ internal fun WarehouseEditorDialog(
                     onValueChange = {
                         location = it
                         localError = null
+                        onClearServerError()
                     },
+                    enabled = !isBusy,
                     label = { Text(strings.pick("الموقع / العنوان (اختياري)", "Location / Address (Optional)")) },
                     singleLine = true,
                     modifier = Modifier
@@ -573,7 +625,13 @@ internal fun WarehouseEditorDialog(
                             br?.let { "${it.code} — ${if (isArabic) it.nameAr else it.nameEn}" }
                                 ?: strings.pick("بدون فرع محدد (مشترك)", "No Specific Branch (Shared)")
                         },
-                        onSelect = { br -> selectedBranchId = br?.id }
+                        onSelect = { br ->
+                            if (!isBusy) {
+                                selectedBranchId = br?.id
+                                localError = null
+                                onClearServerError()
+                            }
+                        }
                     )
                 }
 
@@ -604,19 +662,15 @@ internal fun WarehouseEditorDialog(
                         }
                         Switch(
                             checked = allowNegativeStock,
-                            onCheckedChange = { allowNegativeStock = it },
+                            onCheckedChange = {
+                                allowNegativeStock = it
+                                localError = null
+                                onClearServerError()
+                            },
+                            enabled = !isBusy,
                             modifier = Modifier.testTag("switch_warehouse_allow_negative")
                         )
                     }
-                }
-
-                if (localError != null) {
-                    Text(
-                        text = localError!!,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.testTag("text_warehouse_validation_error")
-                    )
                 }
 
                 Row(
@@ -647,6 +701,7 @@ internal fun WarehouseEditorDialog(
                             if (check.isFailure) {
                                 localError = check.exceptionOrNull()?.message
                             } else {
+                                localError = null
                                 onSave(draft)
                             }
                         },
@@ -655,7 +710,17 @@ internal fun WarehouseEditorDialog(
                             .heightIn(min = 48.dp)
                             .testTag("btn_save_warehouse")
                     ) {
-                        Text(strings.save)
+                        if (isBusy) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .testTag("warehouse_dialog_loading")
+                            )
+                        } else {
+                            Text(strings.save)
+                        }
                     }
                 }
             }
@@ -667,12 +732,14 @@ internal fun WarehouseEditorDialog(
 internal fun WarehouseToggleActiveDialog(
     warehouse: WarehouseEntity,
     strings: MizanStrings,
+    isBusy: Boolean = false,
+    errorMessage: String? = null,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
     val archiving = warehouse.isActive
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isBusy) onDismiss() },
         icon = {
             Icon(
                 imageVector = if (archiving) Icons.Default.Archive else Icons.Default.Unarchive,
@@ -689,34 +756,53 @@ internal fun WarehouseToggleActiveDialog(
             )
         },
         text = {
-            Text(
-                text = if (archiving) {
-                    strings.pick(
-                        "عند أرشفة المستودع سيُمنع استخدامه في الفواتير أو التسويات أو التحويلات الجديدة، مع الاحتفاظ الكامل بسجله التاريخي. يُشترط أن يكون رصيده صفراً وألا يكون المستودع النشط الوحيد.",
-                        "Archiving blocks new invoices, adjustments, and transfers on this warehouse while preserving its history. Stock must be zero and at least one active warehouse must remain."
-                    )
-                } else {
-                    strings.pick(
-                        "سيعود المستودع نشطاً ومتاحاً للفواتير والتحويلات المخزنية.",
-                        "This warehouse will become active and available for invoices and stock transfers again."
-                    )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (errorMessage != null) {
+                    DialogInlineErrorBanner(errorMessage)
                 }
-            )
+                Text(
+                    text = if (archiving) {
+                        strings.pick(
+                            "عند أرشفة المستودع سيُمنع استخدامه في الفواتير أو التسويات أو التحويلات الجديدة، مع الاحتفاظ الكامل بسجله التاريخي. يُشترط أن يكون رصيده صفراً وخالياً من المستندات المفتوحة وألا يكون المستودع النشط الوحيد.",
+                            "Archiving blocks new invoices, adjustments, and transfers on this warehouse while preserving its history. Stock must be zero, no open documents may reference it, and at least one active warehouse must remain."
+                        )
+                    } else {
+                        strings.pick(
+                            "سيعود المستودع نشطاً ومتاحاً للفواتير والتحويلات المخزنية.",
+                            "This warehouse will become active and available for invoices and stock transfers again."
+                        )
+                    }
+                )
+            }
         },
         confirmButton = {
             Button(
                 onClick = onConfirm,
+                enabled = !isBusy,
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .testTag("btn_confirm_toggle_warehouse")
             ) {
-                Text(strings.confirm)
+                if (isBusy) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .testTag("warehouse_dialog_loading")
+                    )
+                } else {
+                    Text(strings.confirm)
+                }
             }
         },
         dismissButton = {
             TextButton(
                 onClick = onDismiss,
-                modifier = Modifier.heightIn(min = 48.dp)
+                enabled = !isBusy,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("btn_cancel_toggle_warehouse")
             ) {
                 Text(strings.cancel)
             }
@@ -728,11 +814,13 @@ internal fun WarehouseToggleActiveDialog(
 internal fun WarehouseDeleteConfirmDialog(
     warehouse: WarehouseEntity,
     strings: MizanStrings,
+    isBusy: Boolean = false,
+    errorMessage: String? = null,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isBusy) onDismiss() },
         icon = {
             Icon(
                 imageVector = Icons.Default.WarningAmber,
@@ -744,28 +832,47 @@ internal fun WarehouseDeleteConfirmDialog(
             Text(strings.pick("حذف المستودع ${warehouse.code} نهائياً؟", "Permanently delete ${warehouse.code}?"))
         },
         text = {
-            Text(
-                strings.pick(
-                    "يُسمح بالحذف النهائي فقط للمستودعات الخالية تماماً التي لا ترتبط بأي حركات مخزون أو طبقات FIFO أو فواتير أو جلسات جرد. إذا كان للمستودع سجل تاريخي فسيتم رفض الحذف لحماية سلامة الدفاتر.",
-                    "Permanent deletion is only allowed for completely unused warehouses with zero stock, movements, FIFO layers, invoice lines, and stock counts. Historical warehouses must be archived instead."
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (errorMessage != null) {
+                    DialogInlineErrorBanner(errorMessage)
+                }
+                Text(
+                    strings.pick(
+                        "يُسمح بالحذف النهائي فقط للمستودعات الخالية تماماً التي لا ترتبط بأي حركات مخزون أو طبقات FIFO أو فواتير أو جلسات جرد أو طلبات تجارية أو قوالب دورية. إذا كان للمستودع سجل تاريخي فسيتم رفض الحذف لحماية سلامة الدفاتر.",
+                        "Permanent deletion is only allowed for completely unused warehouses with zero stock, movements, FIFO layers, invoice lines, stock counts, trade orders, and recurring templates. Historical warehouses must be archived instead."
+                    )
                 )
-            )
+            }
         },
         confirmButton = {
             Button(
                 onClick = onConfirm,
+                enabled = !isBusy,
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .testTag("btn_confirm_delete_warehouse")
             ) {
-                Text(strings.pick("حذف نهائي", "Delete"))
+                if (isBusy) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onError,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .testTag("warehouse_dialog_loading")
+                    )
+                } else {
+                    Text(strings.pick("حذف نهائي", "Delete"))
+                }
             }
         },
         dismissButton = {
             TextButton(
                 onClick = onDismiss,
-                modifier = Modifier.heightIn(min = 48.dp)
+                enabled = !isBusy,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("btn_cancel_delete_warehouse")
             ) {
                 Text(strings.cancel)
             }

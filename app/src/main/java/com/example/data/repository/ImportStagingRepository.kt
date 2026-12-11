@@ -8,6 +8,7 @@ import com.example.data.local.entity.PartyEntity
 import com.example.data.local.entity.WarehouseStockEntity
 import com.example.domain.export.SpreadsheetSanitizer
 import com.example.domain.importexport.ParsedSpreadsheetTable
+import com.example.domain.inventory.WarehouseManagementRules
 import com.example.domain.model.PostingMapKeys
 import com.example.domain.money.LedgerConstraintException
 import com.example.domain.money.MoneyEngine
@@ -251,7 +252,8 @@ class ImportStagingRepository(private val db: MizanDatabase) {
         candidates: List<StagedItemCandidate>,
         updateDuplicates: Boolean,
         currencyCode: String,
-        actorUserId: String
+        actorUserId: String,
+        targetWarehouseId: String? = null
     ): ImportCommitSummary = db.withTransaction {
         val accounts = ledgerDao.getAccounts(companyId)
         val invAccId = enterpriseDao.getActivePostingMap(companyId, PostingMapKeys.INVENTORY_ASSET)?.accountId
@@ -263,7 +265,24 @@ class ImportStagingRepository(private val db: MizanDatabase) {
         val revAccId = enterpriseDao.getActivePostingMap(companyId, PostingMapKeys.SALES_REVENUE)?.accountId
             ?: accounts.firstOrNull { it.code == "4100" || it.accountType == "revenue" }?.id
             ?: invAccId
-        val defaultWhId = commercialDao.getWarehouses(companyId).firstOrNull()?.id
+        val hasOpeningStock = candidates.any {
+            it.status == StagedRowStatus.VALID_NEW && it.openingQtyScaled > 0L
+        }
+        val defaultWhId: String? = if (!targetWarehouseId.isNullOrBlank()) {
+            val chosenWh = commercialDao.getWarehouseById(companyId, targetWarehouseId)
+                ?: throw LedgerConstraintException("23503", "Target warehouse '$targetWarehouseId' not found.")
+            WarehouseManagementRules.ensureWarehouseActiveForPosting(chosenWh, "opening stock import")
+            chosenWh.id
+        } else {
+            val activeWh = commercialDao.getWarehouses(companyId).firstOrNull { it.isActive }
+            if (hasOpeningStock && activeWh == null) {
+                throw LedgerConstraintException(
+                    "WAREHOUSE_INACTIVE",
+                    "No active warehouse available for opening stock import."
+                )
+            }
+            activeWh?.id
+        }
 
         var inserted = 0
         var updated = 0

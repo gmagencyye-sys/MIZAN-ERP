@@ -866,7 +866,7 @@ private fun NewTradeOrderDialog(
 ) {
     val parties = state.commercial.parties
     val items = state.commercial.inventoryItems
-    val warehouses = state.commercial.warehouses
+    val warehouses = state.commercial.warehouses.filter { it.isActive }
     val uoms = state.enterprise.unitsOfMeasure
     val baseCode = state.baseCurrency?.code.orEmpty()
     val baseScale = state.baseCurrency?.minorUnitScale ?: 2
@@ -980,7 +980,7 @@ private fun NewInvoiceDialog(
     val openPeriods = state.core.fiscalPeriods.filter { it.status == "open" }
     val parties = state.commercial.parties
     val items = state.commercial.inventoryItems
-    val warehouses = state.commercial.warehouses
+    val warehouses = state.commercial.warehouses.filter { it.isActive }
     val taxRates = state.commercial.taxRates
     val cashBanks = state.commercial.treasuryAccounts
     val baseCode = state.baseCurrency?.code.orEmpty()

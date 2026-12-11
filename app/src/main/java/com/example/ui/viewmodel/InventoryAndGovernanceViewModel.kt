@@ -13,6 +13,7 @@ import com.example.data.repository.PartyStatementRepository
 import com.example.domain.inventory.WarehouseDraft
 import com.example.domain.model.AccountType
 import com.example.domain.model.PartyStatementReport
+import com.example.domain.money.LedgerConstraintException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class InventoryGovernanceUiState(
     val isBusy: Boolean = false,
@@ -321,7 +323,26 @@ class InventoryAndGovernanceViewModel(
         }
     }
 
-    // --- Warehouses CRUD (Phase 1 Batch 1) ---
+    // --- Warehouses CRUD (Phase 1 Batch 1 — Hardened) ---
+
+    private val warehouseOpInFlight = AtomicBoolean(false)
+
+    private fun formatWarehouseError(e: Throwable): String {
+        val code = (e as? LedgerConstraintException)?.code
+        return when (code) {
+            "409_DUPLICATE_CODE" -> "رمز المستودع مستخدم مسبقاً في هذه المنشأة. اختر رمزاً فريداً. (Duplicate warehouse code)"
+            "403_CROSS_TENANT" -> "تم رفض العملية: لا يمكن تعديل مستودع يتبع لمنشأة أخرى. (Cross-tenant access denied)"
+            "403_RBAC" -> "لا تملك الصلاحية اللازمة لإدارة المستودعات. (Permission denied)"
+            "WAREHOUSE_HAS_STOCK" -> "لا يمكن تنفيذ العملية لأن المستودع يحتوي على أرصدة مخزنية غير صفرية. انقل أو سوِّ المخزون إلى صفر أولاً."
+            "WAREHOUSE_HAS_PENDING_OPERATIONS" -> "لا يمكن أرشفة المستودع لوجود مستندات مفتوحة مرتبطة به (جلسات جرد مفتوحة، مسودات فواتير، طلبات مفتوحة، أو قوالب دورية نشطة)."
+            "LAST_ACTIVE_WAREHOUSE" -> "لا يمكن أرشفة أو حذف المستودع النشط الوحيد في المنشأة. يجب بقاء مستودع نشط واحد على الأقل."
+            "WAREHOUSE_IN_USE" -> "لا يمكن حذف المستودع نهائياً لارتباطه بسجلات تاريخية. استخدم الأرشفة لحماية سلامة الدفاتر."
+            "WAREHOUSE_ARCHIVED_EDIT_FORBIDDEN" -> "لا يمكن تعديل مستودع مؤرشف. أعد تفعيله أولاً ثم عدّل بياناته."
+            "WAREHOUSE_HAS_NEGATIVE_STOCK" -> "لا يمكن تعطيل السماح بالمخزون السالب لوجود أرصدة سالبة حالياً في هذا المستودع. سوِّ الأرصدة أولاً."
+            "WAREHOUSE_INACTIVE" -> "المستودع مؤرشف وغير نشط ولا يمكن استخدامه في العمليات الجديدة."
+            else -> e.message ?: "تعذر تنفيذ العملية على المستودع."
+        }
+    }
 
     fun createWarehouse(
         companyId: String,
@@ -329,20 +350,25 @@ class InventoryAndGovernanceViewModel(
         actor: LocalUserEntity?,
         onDone: () -> Unit = {}
     ) {
+        if (!warehouseOpInFlight.compareAndSet(false, true)) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null) }
-            runCatching {
-                inventoryRepo.createWarehouse(companyId, draft, actor)
-            }.onSuccess { wh ->
-                _uiState.update {
-                    it.copy(
-                        isBusy = false,
-                        statusMessage = "تم إنشاء المستودع ${wh.code} — ${wh.nameAr}"
-                    )
+            try {
+                _uiState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null) }
+                runCatching {
+                    inventoryRepo.createWarehouse(companyId, draft, actor)
+                }.onSuccess { wh ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            statusMessage = "تم إنشاء المستودع ${wh.code} — ${wh.nameAr}"
+                        )
+                    }
+                    onDone()
+                }.onFailure { e ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = formatWarehouseError(e)) }
                 }
-                onDone()
-            }.onFailure { e ->
-                _uiState.update { it.copy(isBusy = false, errorMessage = e.message) }
+            } finally {
+                warehouseOpInFlight.set(false)
             }
         }
     }
@@ -354,20 +380,25 @@ class InventoryAndGovernanceViewModel(
         actor: LocalUserEntity?,
         onDone: () -> Unit = {}
     ) {
+        if (!warehouseOpInFlight.compareAndSet(false, true)) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null) }
-            runCatching {
-                inventoryRepo.updateWarehouse(companyId, warehouseId, draft, actor)
-            }.onSuccess { wh ->
-                _uiState.update {
-                    it.copy(
-                        isBusy = false,
-                        statusMessage = "تم تحديث بيانات المستودع ${wh.code} — ${wh.nameAr}"
-                    )
+            try {
+                _uiState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null) }
+                runCatching {
+                    inventoryRepo.updateWarehouse(companyId, warehouseId, draft, actor)
+                }.onSuccess { wh ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            statusMessage = "تم تحديث بيانات المستودع ${wh.code} — ${wh.nameAr}"
+                        )
+                    }
+                    onDone()
+                }.onFailure { e ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = formatWarehouseError(e)) }
                 }
-                onDone()
-            }.onFailure { e ->
-                _uiState.update { it.copy(isBusy = false, errorMessage = e.message) }
+            } finally {
+                warehouseOpInFlight.set(false)
             }
         }
     }
@@ -379,20 +410,25 @@ class InventoryAndGovernanceViewModel(
         actor: LocalUserEntity?,
         onDone: () -> Unit = {}
     ) {
+        if (!warehouseOpInFlight.compareAndSet(false, true)) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null) }
-            runCatching {
-                inventoryRepo.setWarehouseActive(companyId, warehouseId, isActive, actor)
-            }.onSuccess { wh ->
-                val msg = if (wh.isActive) {
-                    "تمت إعادة تفعيل المستودع ${wh.code}"
-                } else {
-                    "تمت أرشفة المستودع ${wh.code}"
+            try {
+                _uiState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null) }
+                runCatching {
+                    inventoryRepo.setWarehouseActive(companyId, warehouseId, isActive, actor)
+                }.onSuccess { wh ->
+                    val msg = if (wh.isActive) {
+                        "تمت إعادة تفعيل المستودع ${wh.code}"
+                    } else {
+                        "تمت أرشفة المستودع ${wh.code}"
+                    }
+                    _uiState.update { it.copy(isBusy = false, statusMessage = msg) }
+                    onDone()
+                }.onFailure { e ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = formatWarehouseError(e)) }
                 }
-                _uiState.update { it.copy(isBusy = false, statusMessage = msg) }
-                onDone()
-            }.onFailure { e ->
-                _uiState.update { it.copy(isBusy = false, errorMessage = e.message) }
+            } finally {
+                warehouseOpInFlight.set(false)
             }
         }
     }
@@ -404,20 +440,25 @@ class InventoryAndGovernanceViewModel(
         actor: LocalUserEntity?,
         onDone: () -> Unit = {}
     ) {
+        if (!warehouseOpInFlight.compareAndSet(false, true)) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null) }
-            runCatching {
-                inventoryRepo.deleteUnusedWarehouse(companyId, warehouseId, actor)
-            }.onSuccess {
-                _uiState.update {
-                    it.copy(
-                        isBusy = false,
-                        statusMessage = "تم حذف المستودع غير المستخدم $warehouseCode نهائياً"
-                    )
+            try {
+                _uiState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null) }
+                runCatching {
+                    inventoryRepo.deleteUnusedWarehouse(companyId, warehouseId, actor)
+                }.onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            statusMessage = "تم حذف المستودع غير المستخدم $warehouseCode نهائياً"
+                        )
+                    }
+                    onDone()
+                }.onFailure { e ->
+                    _uiState.update { it.copy(isBusy = false, errorMessage = formatWarehouseError(e)) }
                 }
-                onDone()
-            }.onFailure { e ->
-                _uiState.update { it.copy(isBusy = false, errorMessage = e.message) }
+            } finally {
+                warehouseOpInFlight.set(false)
             }
         }
     }

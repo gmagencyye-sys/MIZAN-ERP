@@ -571,7 +571,7 @@ class MizanErpViewModel(
                 frequency = frequency,
                 currencyCode = currencyCode,
                 itemId = null,
-                warehouseId = uiState.value.commercial.warehouses.firstOrNull()?.id,
+                warehouseId = uiState.value.commercial.warehouses.firstOrNull { it.isActive }?.id,
                 lineDescription = lineDescription,
                 qtyScaled = qtyScaled,
                 unitPriceMinor = unitPriceMinor,

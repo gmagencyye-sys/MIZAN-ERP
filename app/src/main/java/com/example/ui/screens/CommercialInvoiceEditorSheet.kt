@@ -107,7 +107,7 @@ fun CommercialInvoiceEditorSheet(
     val currencies = state.core.currencies
     val parties = state.commercial.parties.filter { !it.isArchived }
     val itemsList = state.commercial.inventoryItems
-    val warehouses = state.commercial.warehouses
+    val warehouses = state.commercial.warehouses.filter { it.isActive }
     val taxRates = state.commercial.taxRates
     val treasuries = state.commercial.treasuryAccounts
 

@@ -33,28 +33,46 @@ data class NormalizedWarehouseInput(
 
 /**
  * Aggregated inventory & accounting usage counts for a warehouse, used to enforce
- * archival and safe-deletion invariants.
+ * archival, update-policy, and safe-deletion invariants across all 7 referencing tables.
  */
 data class WarehouseUsageSummary(
     val nonZeroStockRows: Int = 0,
+    val negativeStockRows: Int = 0,
     val stockMovementsCount: Int = 0,
     val fifoLayersCount: Int = 0,
     val invoiceLinesCount: Int = 0,
-    val stockCountSessionsCount: Int = 0
+    val stockCountSessionsCount: Int = 0,
+    val tradeOrderLinesCount: Int = 0,
+    val recurringTemplatesCount: Int = 0,
+    val openStockCountSessionsCount: Int = 0,
+    val openDraftInvoicesCount: Int = 0,
+    val openTradeOrdersCount: Int = 0,
+    val activeRecurringTemplatesCount: Int = 0
 ) {
     val hasStock: Boolean
         get() = nonZeroStockRows > 0
+
+    val hasNegativeStock: Boolean
+        get() = negativeStockRows > 0
 
     val hasHistoricalReferences: Boolean
         get() = stockMovementsCount > 0 ||
             fifoLayersCount > 0 ||
             invoiceLinesCount > 0 ||
-            stockCountSessionsCount > 0
+            stockCountSessionsCount > 0 ||
+            tradeOrderLinesCount > 0 ||
+            recurringTemplatesCount > 0
+
+    val hasPendingOperationsForArchival: Boolean
+        get() = openStockCountSessionsCount > 0 ||
+            openDraftInvoicesCount > 0 ||
+            openTradeOrdersCount > 0 ||
+            activeRecurringTemplatesCount > 0
 }
 
 /**
  * Pure, deterministic domain rules for Warehouse CRUD, RBAC enforcement,
- * and accounting/inventory integrity guards.
+ * multi-tenant isolation, and accounting/inventory integrity guards.
  */
 object WarehouseManagementRules {
 
@@ -66,8 +84,62 @@ object WarehouseManagementRules {
         RbacEngine.requirePermission(actor, MizanPermission.INVENTORY_MANAGE)
     }
 
+    fun ensureCompanyExists(companyId: String, exists: Boolean) {
+        if (companyId.isBlank()) {
+            throw LedgerConstraintException("403_TENANT_SCOPE", "Company scope is required.")
+        }
+        if (!exists) {
+            throw LedgerConstraintException("23503", "Company '$companyId' not found.")
+        }
+    }
+
+    /**
+     * Authorizes a warehouse mutation against BOTH the caller's session claims and
+     * the live persisted user record inside the target company transaction.
+     * Prevents cross-tenant tampering, forged roles, and stale/deactivated actor objects.
+     */
+    fun requireAuthorizedMember(
+        targetCompanyId: String,
+        claimedActor: LocalUserEntity?,
+        persistedMember: LocalUserEntity?
+    ): LocalUserEntity {
+        if (targetCompanyId.isBlank()) {
+            throw LedgerConstraintException("403_TENANT_SCOPE", "Company scope is required.")
+        }
+        if (claimedActor == null || !claimedActor.isActive) {
+            throw LedgerConstraintException(
+                "403_RBAC",
+                "Active user session required for '${MizanPermission.INVENTORY_MANAGE.key}'."
+            )
+        }
+        if (claimedActor.companyId != targetCompanyId) {
+            throw LedgerConstraintException(
+                "403_CROSS_TENANT",
+                "Cross-tenant access denied: user '${claimedActor.id}' does not belong to company '$targetCompanyId'."
+            )
+        }
+        if (persistedMember == null || persistedMember.companyId != targetCompanyId || !persistedMember.isActive) {
+            throw LedgerConstraintException(
+                "403_RBAC",
+                "Active membership in company '$targetCompanyId' could not be verified for user '${claimedActor.id}'."
+            )
+        }
+        RbacEngine.requirePermission(persistedMember, MizanPermission.INVENTORY_MANAGE)
+        return persistedMember
+    }
+
     fun normalizeCode(rawCode: String): String {
         return rawCode.trim().uppercase()
+    }
+
+    fun suggestNextCode(existingCodes: Collection<String>): String {
+        val taken = existingCodes.mapTo(HashSet()) { normalizeCode(it) }
+        var index = 1
+        while (true) {
+            val candidate = "WH-${index.toString().padStart(2, '0')}"
+            if (candidate !in taken) return candidate
+            index++
+        }
     }
 
     fun normalizeAndValidate(draft: WarehouseDraft): NormalizedWarehouseInput {
@@ -159,6 +231,25 @@ object WarehouseManagementRules {
         }
     }
 
+    fun ensureCanUpdateWarehouse(
+        existing: WarehouseEntity,
+        normalized: NormalizedWarehouseInput,
+        usage: WarehouseUsageSummary
+    ) {
+        if (!existing.isActive) {
+            throw LedgerConstraintException(
+                "WAREHOUSE_ARCHIVED_EDIT_FORBIDDEN",
+                "Cannot edit archived warehouse '${existing.code}'. Reactivate it before modifying its details."
+            )
+        }
+        if (existing.allowNegativeStock && !normalized.allowNegativeStock && usage.hasNegativeStock) {
+            throw LedgerConstraintException(
+                "WAREHOUSE_HAS_NEGATIVE_STOCK",
+                "Cannot disable negative stock for '${existing.code}': it currently holds ${usage.negativeStockRows} negative stock balance(s). Adjust stock to >= 0 first."
+            )
+        }
+    }
+
     fun ensureCanChangeActiveState(
         warehouse: WarehouseEntity,
         targetActive: Boolean,
@@ -170,6 +261,12 @@ object WarehouseManagementRules {
                 throw LedgerConstraintException(
                     "WAREHOUSE_HAS_STOCK",
                     "Cannot archive warehouse '${warehouse.code}': it still holds non-zero stock (${usage.nonZeroStockRows} item(s)). Transfer or adjust stock to zero first."
+                )
+            }
+            if (usage.hasPendingOperationsForArchival) {
+                throw LedgerConstraintException(
+                    "WAREHOUSE_HAS_PENDING_OPERATIONS",
+                    "Cannot archive warehouse '${warehouse.code}': it has open operational documents (counts=${usage.openStockCountSessionsCount}, draftInvoices=${usage.openDraftInvoicesCount}, openOrders=${usage.openTradeOrdersCount}, activeRecurring=${usage.activeRecurringTemplatesCount})."
                 )
             }
             if (activeWarehousesCount <= 1) {
@@ -195,7 +292,7 @@ object WarehouseManagementRules {
         if (usage.hasHistoricalReferences) {
             throw LedgerConstraintException(
                 "WAREHOUSE_IN_USE",
-                "Cannot delete warehouse '${warehouse.code}': referenced by historical records (movements=${usage.stockMovementsCount}, layers=${usage.fifoLayersCount}, invoices=${usage.invoiceLinesCount}, counts=${usage.stockCountSessionsCount}). Archive it instead."
+                "Cannot delete warehouse '${warehouse.code}': referenced by historical records (movements=${usage.stockMovementsCount}, layers=${usage.fifoLayersCount}, invoices=${usage.invoiceLinesCount}, counts=${usage.stockCountSessionsCount}, orders=${usage.tradeOrderLinesCount}, recurring=${usage.recurringTemplatesCount}). Archive it instead."
             )
         }
         if (warehouse.isActive && activeWarehousesCount <= 1) {

@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import android.database.sqlite.SQLiteConstraintException
 import androidx.room.withTransaction
 import com.example.data.local.MizanDatabase
 import com.example.data.local.entity.ApprovalRequestEntity
@@ -399,6 +400,9 @@ class InventoryAndGovernanceRepository(
         if (session.status != "counting" && session.status != "draft") {
             throw LedgerConstraintException("42501", "Stock count session is not open (${session.status}).")
         }
+        val warehouse = commercialDao.getWarehouseById(companyId, session.warehouseId)
+            ?: throw LedgerConstraintException("23503", "Warehouse not found.")
+        WarehouseManagementRules.ensureWarehouseActiveForPosting(warehouse, "stock count submission")
         val company = ledgerDao.getCompanyById(companyId)
             ?: throw LedgerConstraintException("23503", "Company not found.")
         val lines = v6Dao.getStockCountLines(companyId, sessionId)
@@ -458,6 +462,9 @@ class InventoryAndGovernanceRepository(
         val session = v6Dao.getStockCountSessionById(companyId, sessionId)
             ?: throw LedgerConstraintException("23503", "Stock count session not found.")
         if (session.status == "posted") return session
+        val warehouse = commercialDao.getWarehouseById(companyId, session.warehouseId)
+            ?: throw LedgerConstraintException("23503", "Warehouse not found.")
+        WarehouseManagementRules.ensureWarehouseActiveForPosting(warehouse, "stock count posting")
         val company = ledgerDao.getCompanyById(companyId)
             ?: throw LedgerConstraintException("23503", "Company not found.")
         val lines = v6Dao.getStockCountLines(companyId, sessionId)
@@ -667,7 +674,7 @@ class InventoryAndGovernanceRepository(
     private suspend fun resolveInventoryVarianceAccountId(companyId: String): String {
         val mapped = enterpriseDao.getActivePostingMap(companyId, PostingMapKeys.INVENTORY_VARIANCE)
         if (mapped != null) return mapped.accountId
-        val accounts = ledgerDao.getAccounts(companyId).filter { !it.isArchived }
+        val accounts = ledgerDao.getAccounts(companyId).filter { !it.isArchived && it.isPostable }
         val byCode = accounts.firstOrNull { it.code == "5150" || it.code == "5190" || it.code == "5100" }
         if (byCode != null) return byCode.id
         val anyExpense = accounts.firstOrNull { it.accountType == "expense" }
@@ -791,7 +798,21 @@ class InventoryAndGovernanceRepository(
         updated
     }
 
-    // --- Warehouses CRUD (Phase 1 Batch 1) ---
+    // --- Warehouses CRUD (Phase 1 Batch 1 — Hardened) ---
+
+    private suspend fun requireAuthorizedWarehouseActor(
+        companyId: String,
+        actor: LocalUserEntity?
+    ): LocalUserEntity {
+        val company = ledgerDao.getCompanyById(companyId)
+        WarehouseManagementRules.ensureCompanyExists(companyId, company != null)
+        val persistedMember = actor?.let { enterpriseDao.getLocalUserById(companyId, it.id) }
+        return WarehouseManagementRules.requireAuthorizedMember(
+            targetCompanyId = companyId,
+            claimedActor = actor,
+            persistedMember = persistedMember
+        )
+    }
 
     suspend fun getWarehouseUsageSummary(
         companyId: String,
@@ -799,10 +820,17 @@ class InventoryAndGovernanceRepository(
     ): WarehouseUsageSummary {
         return WarehouseUsageSummary(
             nonZeroStockRows = commercialDao.countNonZeroStockRowsForWarehouse(companyId, warehouseId),
+            negativeStockRows = commercialDao.countNegativeStockRowsForWarehouse(companyId, warehouseId),
             stockMovementsCount = commercialDao.countStockMovementsForWarehouse(companyId, warehouseId),
             fifoLayersCount = commercialDao.countFifoLayersForWarehouse(companyId, warehouseId),
             invoiceLinesCount = commercialDao.countInvoiceLinesForWarehouse(companyId, warehouseId),
-            stockCountSessionsCount = commercialDao.countStockCountSessionsForWarehouse(companyId, warehouseId)
+            stockCountSessionsCount = commercialDao.countStockCountSessionsForWarehouse(companyId, warehouseId),
+            tradeOrderLinesCount = commercialDao.countTradeOrderLinesForWarehouse(companyId, warehouseId),
+            recurringTemplatesCount = commercialDao.countRecurringTemplatesForWarehouse(companyId, warehouseId),
+            openStockCountSessionsCount = commercialDao.countOpenStockCountSessionsForWarehouse(companyId, warehouseId),
+            openDraftInvoicesCount = commercialDao.countDraftInvoicesForWarehouse(companyId, warehouseId),
+            openTradeOrdersCount = commercialDao.countOpenTradeOrdersForWarehouse(companyId, warehouseId),
+            activeRecurringTemplatesCount = commercialDao.countActiveRecurringTemplatesForWarehouse(companyId, warehouseId)
         )
     }
 
@@ -811,7 +839,7 @@ class InventoryAndGovernanceRepository(
         draft: WarehouseDraft,
         actor: LocalUserEntity?
     ): WarehouseEntity = db.withTransaction {
-        WarehouseManagementRules.requireManagePermission(actor)
+        val verifiedActor = requireAuthorizedWarehouseActor(companyId, actor)
         val normalized = WarehouseManagementRules.normalizeAndValidate(draft)
         val existingByCode = commercialDao.getWarehouseByCode(companyId, normalized.code)
         WarehouseManagementRules.ensureCodeUnique(normalized.code, existingByCode, editingWarehouseId = null)
@@ -832,12 +860,19 @@ class InventoryAndGovernanceRepository(
             isActive = true,
             branchId = normalized.branchId
         )
-        commercialDao.insertWarehouse(entity)
+        try {
+            commercialDao.insertWarehouse(entity)
+        } catch (ex: SQLiteConstraintException) {
+            throw LedgerConstraintException(
+                "409_DUPLICATE_CODE",
+                "Warehouse code '${normalized.code}' already exists in this company."
+            )
+        }
         ledgerDao.insertAuditLog(
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = actor!!.id,
+                actorUserId = verifiedActor.id,
                 action = "create_warehouse",
                 entityTable = "warehouses",
                 entityId = entity.id,
@@ -854,10 +889,13 @@ class InventoryAndGovernanceRepository(
         draft: WarehouseDraft,
         actor: LocalUserEntity?
     ): WarehouseEntity = db.withTransaction {
-        WarehouseManagementRules.requireManagePermission(actor)
+        val verifiedActor = requireAuthorizedWarehouseActor(companyId, actor)
         val existing = commercialDao.getWarehouseById(companyId, warehouseId)
             ?: throw LedgerConstraintException("23503", "Warehouse not found.")
         val normalized = WarehouseManagementRules.normalizeAndValidate(draft)
+        val usage = getWarehouseUsageSummary(companyId, warehouseId)
+        WarehouseManagementRules.ensureCanUpdateWarehouse(existing, normalized, usage)
+
         val existingByCode = commercialDao.getWarehouseByCode(companyId, normalized.code)
         WarehouseManagementRules.ensureCodeUnique(normalized.code, existingByCode, editingWarehouseId = existing.id)
 
@@ -874,12 +912,19 @@ class InventoryAndGovernanceRepository(
             allowNegativeStock = normalized.allowNegativeStock,
             branchId = normalized.branchId
         )
-        commercialDao.updateWarehouse(updated)
+        try {
+            commercialDao.updateWarehouse(updated)
+        } catch (ex: SQLiteConstraintException) {
+            throw LedgerConstraintException(
+                "409_DUPLICATE_CODE",
+                "Warehouse code '${normalized.code}' already exists in this company."
+            )
+        }
         ledgerDao.insertAuditLog(
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = actor!!.id,
+                actorUserId = verifiedActor.id,
                 action = "update_warehouse",
                 entityTable = "warehouses",
                 entityId = updated.id,
@@ -896,7 +941,7 @@ class InventoryAndGovernanceRepository(
         isActive: Boolean,
         actor: LocalUserEntity?
     ): WarehouseEntity = db.withTransaction {
-        WarehouseManagementRules.requireManagePermission(actor)
+        val verifiedActor = requireAuthorizedWarehouseActor(companyId, actor)
         val existing = commercialDao.getWarehouseById(companyId, warehouseId)
             ?: throw LedgerConstraintException("23503", "Warehouse not found.")
         if (existing.isActive == isActive) return@withTransaction existing
@@ -916,7 +961,7 @@ class InventoryAndGovernanceRepository(
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = actor!!.id,
+                actorUserId = verifiedActor.id,
                 action = if (isActive) "reactivate_warehouse" else "archive_warehouse",
                 entityTable = "warehouses",
                 entityId = updated.id,
@@ -932,7 +977,7 @@ class InventoryAndGovernanceRepository(
         warehouseId: String,
         actor: LocalUserEntity?
     ) = db.withTransaction {
-        WarehouseManagementRules.requireManagePermission(actor)
+        val verifiedActor = requireAuthorizedWarehouseActor(companyId, actor)
         val existing = commercialDao.getWarehouseById(companyId, warehouseId)
             ?: throw LedgerConstraintException("23503", "Warehouse not found.")
         val activeCount = commercialDao.countActiveWarehouses(companyId)
@@ -948,7 +993,7 @@ class InventoryAndGovernanceRepository(
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = actor!!.id,
+                actorUserId = verifiedActor.id,
                 action = "delete_warehouse",
                 entityTable = "warehouses",
                 entityId = existing.id,

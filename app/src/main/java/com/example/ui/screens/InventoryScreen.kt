@@ -47,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,7 +89,7 @@ fun InventoryScreen(
     dataImportViewModel: DataImportViewModel? = null
 ) {
     val semantic = LocalMizanSemanticColors.current
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showNewItem by remember { mutableStateOf(false) }
     var showAdjust by remember { mutableStateOf(false) }
     var showTransfer by remember { mutableStateOf(false) }
@@ -97,11 +98,11 @@ fun InventoryScreen(
     var showStockCountSheet by remember { mutableStateOf(false) }
     var showImportWizard by remember { mutableStateOf(false) }
     var barcodeTiersItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
-    var barcodeFilter by remember { mutableStateOf("") }
-    var showWarehouseEditor by remember { mutableStateOf(false) }
-    var editingWarehouse by remember { mutableStateOf<WarehouseEntity?>(null) }
-    var toggleTargetWarehouse by remember { mutableStateOf<WarehouseEntity?>(null) }
-    var deleteTargetWarehouse by remember { mutableStateOf<WarehouseEntity?>(null) }
+    var barcodeFilter by rememberSaveable { mutableStateOf("") }
+    var showWarehouseEditor by rememberSaveable { mutableStateOf(false) }
+    var editingWarehouseId by rememberSaveable { mutableStateOf<String?>(null) }
+    var toggleTargetWarehouseId by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleteTargetWarehouseId by rememberSaveable { mutableStateOf<String?>(null) }
 
     val govUiState = governanceViewModel?.uiState?.collectAsStateWithLifecycle()?.value
     val canManageInventory = remember(state.activeUser) {
@@ -111,6 +112,9 @@ fun InventoryScreen(
         state.commercial.warehouses.filter { it.isActive }
     }
     val warehouseMap = remember(state.commercial.warehouses) { state.commercial.warehouses.associateBy { it.id } }
+    val editingWarehouse = editingWarehouseId?.let { warehouseMap[it] }
+    val toggleTargetWarehouse = toggleTargetWarehouseId?.let { warehouseMap[it] }
+    val deleteTargetWarehouse = deleteTargetWarehouseId?.let { warehouseMap[it] }
     val itemMap = remember(state.commercial.inventoryItems) { state.commercial.inventoryItems.associateBy { it.id } }
     val visibleItems = remember(state.commercial.inventoryItems, barcodeFilter) {
         val q = barcodeFilter.trim().lowercase()
@@ -134,7 +138,8 @@ fun InventoryScreen(
             } else if (selectedTab == 1 && canManageInventory && governanceViewModel != null) {
                 FloatingActionButton(
                     onClick = {
-                        editingWarehouse = null
+                        governanceViewModel.clearFeedback()
+                        editingWarehouseId = null
                         showWarehouseEditor = true
                     },
                     containerColor = MaterialTheme.colorScheme.primary,
@@ -153,10 +158,10 @@ fun InventoryScreen(
                 .testTag("inventory_screen")
         ) {
             TabRow(selectedTabIndex = selectedTab) {
-                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text(strings.itemsTab, maxLines = 1) })
-                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text(strings.warehousesTab, maxLines = 1) })
-                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text(strings.movementsTab, maxLines = 1) })
-                Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text(strings.uomTab, maxLines = 1) })
+                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text(strings.itemsTab, maxLines = 1) }, modifier = Modifier.testTag("tab_items"))
+                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text(strings.warehousesTab, maxLines = 1) }, modifier = Modifier.testTag("tab_warehouses"))
+                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text(strings.movementsTab, maxLines = 1) }, modifier = Modifier.testTag("tab_movements"))
+                Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text(strings.uomTab, maxLines = 1) }, modifier = Modifier.testTag("tab_uoms"))
             }
 
             if (govUiState != null && (govUiState.statusMessage != null || govUiState.errorMessage != null)) {
@@ -382,15 +387,23 @@ fun InventoryScreen(
                     strings = strings,
                     canManageInventory = canManageInventory && governanceViewModel != null,
                     onCreateNew = {
-                        editingWarehouse = null
+                        governanceViewModel?.clearFeedback()
+                        editingWarehouseId = null
                         showWarehouseEditor = true
                     },
                     onEdit = { wh ->
-                        editingWarehouse = wh
+                        governanceViewModel?.clearFeedback()
+                        editingWarehouseId = wh.id
                         showWarehouseEditor = true
                     },
-                    onRequestToggleActive = { wh -> toggleTargetWarehouse = wh },
-                    onRequestDelete = { wh -> deleteTargetWarehouse = wh }
+                    onRequestToggleActive = { wh ->
+                        governanceViewModel?.clearFeedback()
+                        toggleTargetWarehouseId = wh.id
+                    },
+                    onRequestDelete = { wh ->
+                        governanceViewModel?.clearFeedback()
+                        deleteTargetWarehouseId = wh.id
+                    }
                 )
             } else if (selectedTab == 2) {
                 LazyColumn(
@@ -583,14 +596,17 @@ fun InventoryScreen(
     if (showWarehouseEditor && governanceViewModel != null) {
         WarehouseEditorDialog(
             editing = editingWarehouse,
-            existingWarehousesCount = state.commercial.warehouses.size,
+            existingWarehouseCodes = state.commercial.warehouses.map { it.code },
             branches = state.growth.branches,
             isArabic = state.isArabic,
             strings = strings,
             isBusy = govUiState?.isBusy == true,
+            serverError = govUiState?.errorMessage,
+            onClearServerError = { governanceViewModel.clearFeedback() },
             onDismiss = {
+                governanceViewModel.clearFeedback()
                 showWarehouseEditor = false
-                editingWarehouse = null
+                editingWarehouseId = null
             },
             onSave = { draft ->
                 val target = editingWarehouse
@@ -601,7 +617,7 @@ fun InventoryScreen(
                         actor = state.activeUser
                     ) {
                         showWarehouseEditor = false
-                        editingWarehouse = null
+                        editingWarehouseId = null
                     }
                 } else {
                     governanceViewModel.updateWarehouse(
@@ -611,7 +627,7 @@ fun InventoryScreen(
                         actor = state.activeUser
                     ) {
                         showWarehouseEditor = false
-                        editingWarehouse = null
+                        editingWarehouseId = null
                     }
                 }
             }
@@ -623,7 +639,12 @@ fun InventoryScreen(
         WarehouseToggleActiveDialog(
             warehouse = toggleTarget,
             strings = strings,
-            onDismiss = { toggleTargetWarehouse = null },
+            isBusy = govUiState?.isBusy == true,
+            errorMessage = govUiState?.errorMessage,
+            onDismiss = {
+                governanceViewModel.clearFeedback()
+                toggleTargetWarehouseId = null
+            },
             onConfirm = {
                 governanceViewModel.setWarehouseActive(
                     companyId = state.activeCompanyId,
@@ -631,7 +652,7 @@ fun InventoryScreen(
                     isActive = !toggleTarget.isActive,
                     actor = state.activeUser
                 ) {
-                    toggleTargetWarehouse = null
+                    toggleTargetWarehouseId = null
                 }
             }
         )
@@ -642,7 +663,12 @@ fun InventoryScreen(
         WarehouseDeleteConfirmDialog(
             warehouse = deleteTarget,
             strings = strings,
-            onDismiss = { deleteTargetWarehouse = null },
+            isBusy = govUiState?.isBusy == true,
+            errorMessage = govUiState?.errorMessage,
+            onDismiss = {
+                governanceViewModel.clearFeedback()
+                deleteTargetWarehouseId = null
+            },
             onConfirm = {
                 governanceViewModel.deleteUnusedWarehouse(
                     companyId = state.activeCompanyId,
@@ -650,7 +676,7 @@ fun InventoryScreen(
                     warehouseCode = deleteTarget.code,
                     actor = state.activeUser
                 ) {
-                    deleteTargetWarehouse = null
+                    deleteTargetWarehouseId = null
                 }
             }
         )

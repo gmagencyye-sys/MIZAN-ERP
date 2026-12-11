@@ -94,7 +94,7 @@ fun PosScreen(
     val baseScale = baseCur?.minorUnitScale ?: 2
     val baseDisplay = baseCur?.displayScale ?: 2
     val openPeriod = state.core.fiscalPeriods.firstOrNull { it.status == "open" }
-    val defaultWarehouseId = state.commercial.warehouses.firstOrNull()?.id ?: ""
+    val defaultWarehouseId = state.commercial.warehouses.firstOrNull { it.isActive }?.id ?: ""
     val defaultCustomerId = state.commercial.parties.firstOrNull { it.partyType == "customer" }?.id
         ?: state.commercial.parties.firstOrNull()?.id ?: ""
     val defaultBankAccId = state.commercial.treasuryAccounts.firstOrNull { it.accountKind == "bank" && it.currencyCode == baseCode }?.ledgerAccountId

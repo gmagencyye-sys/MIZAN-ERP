@@ -325,4 +325,125 @@ class Phase1Batch1WarehouseCrudTest {
         assertTrue(text.contains("\"identityHash\": \"a1d6dc6388c58bf16c170de1c4e3c6c3\""))
         assertTrue(text.contains("\"tableName\": \"warehouses\""))
     }
+
+    @Test
+    fun requireAuthorizedMember_enforcesTenantLiveMembershipAndRole() {
+        val ownerCo1 = user("owner").copy(id = "u-1", companyId = "co-1")
+        val demotedOperatorCo1 = ownerCo1.copy(role = "operator")
+        val deactivatedOwnerCo1 = ownerCo1.copy(isActive = false)
+        val ownerCo2 = ownerCo1.copy(id = "u-2", companyId = "co-2")
+
+        // Valid live member
+        val verified = WarehouseManagementRules.requireAuthorizedMember("co-1", ownerCo1, ownerCo1)
+        assertEquals("u-1", verified.id)
+
+        // Cross-tenant actor attempting mutation on co-1
+        assertConstraint("403_CROSS_TENANT") {
+            WarehouseManagementRules.requireAuthorizedMember("co-1", ownerCo2, ownerCo2)
+        }
+        // Forged/stale owner object whose persisted DB role was demoted to operator
+        assertConstraint("403_RBAC") {
+            WarehouseManagementRules.requireAuthorizedMember("co-1", ownerCo1, demotedOperatorCo1)
+        }
+        // Stale active actor deactivated in DB
+        assertConstraint("403_RBAC") {
+            WarehouseManagementRules.requireAuthorizedMember("co-1", ownerCo1, deactivatedOwnerCo1)
+        }
+        // User deleted from DB
+        assertConstraint("403_RBAC") {
+            WarehouseManagementRules.requireAuthorizedMember("co-1", ownerCo1, null)
+        }
+        // Blank company scope
+        assertConstraint("403_TENANT_SCOPE") {
+            WarehouseManagementRules.requireAuthorizedMember("  ", ownerCo1, ownerCo1)
+        }
+    }
+
+    @Test
+    fun deleteAndArchiveInvariants_coverAllSevenTablesAndPendingOperations() {
+        val wh = warehouse(id = "wh-2", isActive = true)
+
+        // New reference tables: trade_order_lines & recurring_invoice_templates
+        assertConstraint("WAREHOUSE_IN_USE") {
+            WarehouseManagementRules.ensureCanDeleteUnused(
+                warehouse = wh,
+                activeWarehousesCount = 2,
+                usage = WarehouseUsageSummary(tradeOrderLinesCount = 1)
+            )
+        }
+        assertConstraint("WAREHOUSE_IN_USE") {
+            WarehouseManagementRules.ensureCanDeleteUnused(
+                warehouse = wh,
+                activeWarehousesCount = 2,
+                usage = WarehouseUsageSummary(recurringTemplatesCount = 1)
+            )
+        }
+
+        // Open operational documents block archival
+        assertConstraint("WAREHOUSE_HAS_PENDING_OPERATIONS") {
+            WarehouseManagementRules.ensureCanChangeActiveState(
+                warehouse = wh,
+                targetActive = false,
+                activeWarehousesCount = 2,
+                usage = WarehouseUsageSummary(openStockCountSessionsCount = 1)
+            )
+        }
+        assertConstraint("WAREHOUSE_HAS_PENDING_OPERATIONS") {
+            WarehouseManagementRules.ensureCanChangeActiveState(
+                warehouse = wh,
+                targetActive = false,
+                activeWarehousesCount = 2,
+                usage = WarehouseUsageSummary(openDraftInvoicesCount = 1)
+            )
+        }
+        assertConstraint("WAREHOUSE_HAS_PENDING_OPERATIONS") {
+            WarehouseManagementRules.ensureCanChangeActiveState(
+                warehouse = wh,
+                targetActive = false,
+                activeWarehousesCount = 2,
+                usage = WarehouseUsageSummary(openTradeOrdersCount = 1)
+            )
+        }
+        assertConstraint("WAREHOUSE_HAS_PENDING_OPERATIONS") {
+            WarehouseManagementRules.ensureCanChangeActiveState(
+                warehouse = wh,
+                targetActive = false,
+                activeWarehousesCount = 2,
+                usage = WarehouseUsageSummary(activeRecurringTemplatesCount = 1)
+            )
+        }
+    }
+
+    @Test
+    fun updatePolicy_blocksEditingArchivedWarehouseAndDisablingNegativeStockWhenNegativeExists() {
+        val archived = warehouse(id = "wh-arch", isActive = false)
+        val normalized = WarehouseManagementRules.normalizeAndValidate(
+            WarehouseDraft(code = "WH-ARCH", nameAr = "مؤرشف", nameEn = "Archived", allowNegativeStock = false)
+        )
+        assertConstraint("WAREHOUSE_ARCHIVED_EDIT_FORBIDDEN") {
+            WarehouseManagementRules.ensureCanUpdateWarehouse(archived, normalized, WarehouseUsageSummary())
+        }
+
+        val activeNeg = warehouse(id = "wh-neg", isActive = true, allowNegativeStock = true)
+        assertConstraint("WAREHOUSE_HAS_NEGATIVE_STOCK") {
+            WarehouseManagementRules.ensureCanUpdateWarehouse(
+                existing = activeNeg,
+                normalized = normalized.copy(allowNegativeStock = false),
+                usage = WarehouseUsageSummary(nonZeroStockRows = 1, negativeStockRows = 1)
+            )
+        }
+        // Disabling allowNegativeStock when zero negative rows exist -> allowed
+        WarehouseManagementRules.ensureCanUpdateWarehouse(
+            existing = activeNeg,
+            normalized = normalized.copy(allowNegativeStock = false),
+            usage = WarehouseUsageSummary(nonZeroStockRows = 1, negativeStockRows = 0)
+        )
+    }
+
+    @Test
+    fun suggestNextCode_findsLowestUnusedSequenceWithoutCollisions() {
+        assertEquals("WH-01", WarehouseManagementRules.suggestNextCode(emptyList()))
+        assertEquals("WH-02", WarehouseManagementRules.suggestNextCode(listOf("wh-01", "WH-03")))
+        assertEquals("WH-04", WarehouseManagementRules.suggestNextCode(listOf("WH-01", "WH-02", "WH-03")))
+    }
 }
