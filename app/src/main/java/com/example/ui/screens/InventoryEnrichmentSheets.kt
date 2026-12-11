@@ -309,7 +309,8 @@ fun StockCountWorkflowSheet(
         if (d in p.startDate..p.endDate) d else p.endDate
     } ?: LocalDate.now().toString()
 
-    var selectedWarehouseId by remember { mutableStateOf(state.commercial.warehouses.firstOrNull()?.id ?: "") }
+    val activeWarehouses = remember(state.commercial.warehouses) { state.commercial.warehouses.filter { it.isActive } }
+    var selectedWarehouseId by remember { mutableStateOf(activeWarehouses.firstOrNull()?.id ?: "") }
     var activeSessionId by remember { mutableStateOf<String?>(sessions.firstOrNull()?.id) }
     var sessionNotes by remember { mutableStateOf("") }
 
@@ -351,10 +352,10 @@ fun StockCountWorkflowSheet(
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         MizanDropdownField(
                             label = strings.pick("المستودع المراد جرده", "Warehouse to Count"),
-                            selectedLabel = state.commercial.warehouses.firstOrNull { it.id == selectedWarehouseId }?.let {
+                            selectedLabel = activeWarehouses.firstOrNull { it.id == selectedWarehouseId }?.let {
                                 if (state.isArabic) it.nameAr else it.nameEn
                             } ?: "",
-                            options = state.commercial.warehouses.map { it.id to (if (state.isArabic) it.nameAr else it.nameEn) },
+                            options = activeWarehouses.map { it.id to (if (state.isArabic) it.nameAr else it.nameEn) },
                             onSelect = { selectedWarehouseId = it }
                         )
                         OutlinedTextField(

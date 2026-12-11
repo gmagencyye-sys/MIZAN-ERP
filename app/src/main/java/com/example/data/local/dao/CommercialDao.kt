@@ -48,17 +48,47 @@ interface CommercialDao {
     suspend fun insertParty(party: PartyEntity)
 
     // --- Warehouses ---
-    @Query("SELECT * FROM warehouses WHERE companyId = :companyId ORDER BY code ASC")
+    @Query("SELECT * FROM warehouses WHERE companyId = :companyId ORDER BY isActive DESC, code ASC")
     fun observeWarehouses(companyId: String): Flow<List<WarehouseEntity>>
 
-    @Query("SELECT * FROM warehouses WHERE companyId = :companyId ORDER BY code ASC")
+    @Query("SELECT * FROM warehouses WHERE companyId = :companyId ORDER BY isActive DESC, code ASC")
     suspend fun getWarehouses(companyId: String): List<WarehouseEntity>
 
     @Query("SELECT * FROM warehouses WHERE companyId = :companyId AND id = :warehouseId LIMIT 1")
     suspend fun getWarehouseById(companyId: String, warehouseId: String): WarehouseEntity?
 
+    @Query("SELECT * FROM warehouses WHERE companyId = :companyId AND UPPER(code) = UPPER(:code) LIMIT 1")
+    suspend fun getWarehouseByCode(companyId: String, code: String): WarehouseEntity?
+
+    @Query("SELECT COUNT(*) FROM warehouses WHERE companyId = :companyId AND isActive = 1")
+    suspend fun countActiveWarehouses(companyId: String): Int
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertWarehouse(warehouse: WarehouseEntity)
+
+    @Update
+    suspend fun updateWarehouse(warehouse: WarehouseEntity)
+
+    @Query("DELETE FROM warehouses WHERE companyId = :companyId AND id = :warehouseId")
+    suspend fun deleteWarehouseById(companyId: String, warehouseId: String)
+
+    @Query("SELECT COUNT(*) FROM warehouse_stock WHERE companyId = :companyId AND warehouseId = :warehouseId AND qtyScaled != 0")
+    suspend fun countNonZeroStockRowsForWarehouse(companyId: String, warehouseId: String): Int
+
+    @Query("DELETE FROM warehouse_stock WHERE companyId = :companyId AND warehouseId = :warehouseId AND qtyScaled = 0")
+    suspend fun deleteZeroStockRowsForWarehouse(companyId: String, warehouseId: String)
+
+    @Query("SELECT COUNT(*) FROM stock_movements WHERE companyId = :companyId AND (warehouseId = :warehouseId OR targetWarehouseId = :warehouseId)")
+    suspend fun countStockMovementsForWarehouse(companyId: String, warehouseId: String): Int
+
+    @Query("SELECT COUNT(*) FROM fifo_layers WHERE companyId = :companyId AND warehouseId = :warehouseId")
+    suspend fun countFifoLayersForWarehouse(companyId: String, warehouseId: String): Int
+
+    @Query("SELECT COUNT(*) FROM invoice_lines WHERE companyId = :companyId AND warehouseId = :warehouseId")
+    suspend fun countInvoiceLinesForWarehouse(companyId: String, warehouseId: String): Int
+
+    @Query("SELECT COUNT(*) FROM stock_count_sessions WHERE companyId = :companyId AND warehouseId = :warehouseId")
+    suspend fun countStockCountSessionsForWarehouse(companyId: String, warehouseId: String): Int
 
     // --- Inventory Items & Stock ---
     @Query("SELECT * FROM inventory_items WHERE companyId = :companyId ORDER BY sku ASC")

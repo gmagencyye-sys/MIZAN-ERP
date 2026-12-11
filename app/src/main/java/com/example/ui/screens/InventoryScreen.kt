@@ -54,9 +54,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.local.entity.InventoryItemEntity
+import com.example.data.local.entity.WarehouseEntity
+import com.example.data.repository.ImportTargetKind
 import com.example.domain.model.ValuationMethod
 import com.example.domain.money.MoneyEngine
+import com.example.domain.security.MizanPermission
+import com.example.domain.security.RbacEngine
 import com.example.ui.components.MizanAmountText
 import com.example.ui.components.MizanDropdownField
 import com.example.ui.components.MizanEmptyState
@@ -64,8 +71,6 @@ import com.example.ui.components.MizanStatusBadge
 import com.example.ui.i18n.MizanStrings
 import com.example.ui.theme.LocalMizanSemanticColors
 import com.example.ui.theme.MizanMonoNumericStyle
-import com.example.data.local.entity.InventoryItemEntity
-import com.example.data.repository.ImportTargetKind
 import com.example.ui.viewmodel.DataImportViewModel
 import com.example.ui.viewmodel.InventoryAndGovernanceViewModel
 import com.example.ui.viewmodel.MizanUiState
@@ -93,7 +98,18 @@ fun InventoryScreen(
     var showImportWizard by remember { mutableStateOf(false) }
     var barcodeTiersItem by remember { mutableStateOf<InventoryItemEntity?>(null) }
     var barcodeFilter by remember { mutableStateOf("") }
+    var showWarehouseEditor by remember { mutableStateOf(false) }
+    var editingWarehouse by remember { mutableStateOf<WarehouseEntity?>(null) }
+    var toggleTargetWarehouse by remember { mutableStateOf<WarehouseEntity?>(null) }
+    var deleteTargetWarehouse by remember { mutableStateOf<WarehouseEntity?>(null) }
 
+    val govUiState = governanceViewModel?.uiState?.collectAsStateWithLifecycle()?.value
+    val canManageInventory = remember(state.activeUser) {
+        RbacEngine.hasPermission(state.activeUser, MizanPermission.INVENTORY_MANAGE)
+    }
+    val activeWarehouses = remember(state.commercial.warehouses) {
+        state.commercial.warehouses.filter { it.isActive }
+    }
     val warehouseMap = remember(state.commercial.warehouses) { state.commercial.warehouses.associateBy { it.id } }
     val itemMap = remember(state.commercial.inventoryItems) { state.commercial.inventoryItems.associateBy { it.id } }
     val visibleItems = remember(state.commercial.inventoryItems, barcodeFilter) {
@@ -115,6 +131,18 @@ fun InventoryScreen(
                 ) {
                     Icon(Icons.Default.Add, contentDescription = strings.newItem)
                 }
+            } else if (selectedTab == 1 && canManageInventory && governanceViewModel != null) {
+                FloatingActionButton(
+                    onClick = {
+                        editingWarehouse = null
+                        showWarehouseEditor = true
+                    },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.testTag("fab_new_warehouse")
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = strings.pick("مستودع جديد", "New Warehouse"))
+                }
             }
         }
     ) { innerPadding ->
@@ -129,6 +157,37 @@ fun InventoryScreen(
                 Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text(strings.warehousesTab, maxLines = 1) })
                 Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text(strings.movementsTab, maxLines = 1) })
                 Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text(strings.uomTab, maxLines = 1) })
+            }
+
+            if (govUiState != null && (govUiState.statusMessage != null || govUiState.errorMessage != null)) {
+                val isError = govUiState.errorMessage != null
+                Surface(
+                    color = if (isError) MaterialTheme.colorScheme.errorContainer else semantic.positiveContainer,
+                    contentColor = if (isError) MaterialTheme.colorScheme.onErrorContainer else semantic.positive,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag(if (isError) "inventory_gov_error_banner" else "inventory_gov_status_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = govUiState.errorMessage ?: govUiState.statusMessage.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = { governanceViewModel.clearFeedback() }) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = strings.pick("إغلاق الرسالة", "Dismiss message")
+                            )
+                        }
+                    }
+                }
             }
 
             if (selectedTab == 0) {
@@ -162,7 +221,7 @@ fun InventoryScreen(
                         ) {
                             FilledTonalButton(
                                 onClick = { showAdjust = true },
-                                enabled = state.commercial.inventoryItems.isNotEmpty() && state.commercial.warehouses.isNotEmpty(),
+                                enabled = state.commercial.inventoryItems.isNotEmpty() && activeWarehouses.isNotEmpty(),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("btn_adjust_stock")
@@ -173,7 +232,7 @@ fun InventoryScreen(
                             }
                             FilledTonalButton(
                                 onClick = { showTransfer = true },
-                                enabled = state.commercial.inventoryItems.isNotEmpty() && state.commercial.warehouses.size >= 2,
+                                enabled = state.commercial.inventoryItems.isNotEmpty() && activeWarehouses.size >= 2,
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("btn_transfer_stock")
@@ -205,7 +264,7 @@ fun InventoryScreen(
                         item {
                             FilledTonalButton(
                                 onClick = { showStockCountSheet = true },
-                                enabled = state.commercial.warehouses.isNotEmpty(),
+                                enabled = activeWarehouses.isNotEmpty(),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("btn_open_stock_count")
@@ -315,50 +374,24 @@ fun InventoryScreen(
                     }
                 }
             } else if (selectedTab == 1) {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(state.commercial.warehouses, key = { it.id }) { wh ->
-                        val totalQty = state.commercial.warehouseStocks
-                            .filter { it.warehouseId == wh.id }
-                            .sumOf { it.qtyScaled }
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.Warehouse, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                    Column {
-                                        Text(
-                                            text = "${wh.code} — ${if (state.isArabic) wh.nameAr else wh.nameEn}",
-                                            style = MaterialTheme.typography.titleSmall
-                                        )
-                                        Text(
-                                            text = wh.location,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = MoneyEngine.formatQtyScaled(totalQty),
-                                    style = MizanMonoNumericStyle.copy(fontSize = 14.sp),
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                    }
-                }
+                WarehousesTabContent(
+                    warehouses = state.commercial.warehouses,
+                    warehouseStocks = state.commercial.warehouseStocks,
+                    branches = state.growth.branches,
+                    isArabic = state.isArabic,
+                    strings = strings,
+                    canManageInventory = canManageInventory && governanceViewModel != null,
+                    onCreateNew = {
+                        editingWarehouse = null
+                        showWarehouseEditor = true
+                    },
+                    onEdit = { wh ->
+                        editingWarehouse = wh
+                        showWarehouseEditor = true
+                    },
+                    onRequestToggleActive = { wh -> toggleTargetWarehouse = wh },
+                    onRequestDelete = { wh -> deleteTargetWarehouse = wh }
+                )
             } else if (selectedTab == 2) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -546,6 +579,82 @@ fun InventoryScreen(
             onBarcodeScanned = { scanned -> barcodeFilter = scanned }
         )
     }
+
+    if (showWarehouseEditor && governanceViewModel != null) {
+        WarehouseEditorDialog(
+            editing = editingWarehouse,
+            existingWarehousesCount = state.commercial.warehouses.size,
+            branches = state.growth.branches,
+            isArabic = state.isArabic,
+            strings = strings,
+            isBusy = govUiState?.isBusy == true,
+            onDismiss = {
+                showWarehouseEditor = false
+                editingWarehouse = null
+            },
+            onSave = { draft ->
+                val target = editingWarehouse
+                if (target == null) {
+                    governanceViewModel.createWarehouse(
+                        companyId = state.activeCompanyId,
+                        draft = draft,
+                        actor = state.activeUser
+                    ) {
+                        showWarehouseEditor = false
+                        editingWarehouse = null
+                    }
+                } else {
+                    governanceViewModel.updateWarehouse(
+                        companyId = state.activeCompanyId,
+                        warehouseId = target.id,
+                        draft = draft,
+                        actor = state.activeUser
+                    ) {
+                        showWarehouseEditor = false
+                        editingWarehouse = null
+                    }
+                }
+            }
+        )
+    }
+
+    val toggleTarget = toggleTargetWarehouse
+    if (toggleTarget != null && governanceViewModel != null) {
+        WarehouseToggleActiveDialog(
+            warehouse = toggleTarget,
+            strings = strings,
+            onDismiss = { toggleTargetWarehouse = null },
+            onConfirm = {
+                governanceViewModel.setWarehouseActive(
+                    companyId = state.activeCompanyId,
+                    warehouseId = toggleTarget.id,
+                    isActive = !toggleTarget.isActive,
+                    actor = state.activeUser
+                ) {
+                    toggleTargetWarehouse = null
+                }
+            }
+        )
+    }
+
+    val deleteTarget = deleteTargetWarehouse
+    if (deleteTarget != null && governanceViewModel != null) {
+        WarehouseDeleteConfirmDialog(
+            warehouse = deleteTarget,
+            strings = strings,
+            onDismiss = { deleteTargetWarehouse = null },
+            onConfirm = {
+                governanceViewModel.deleteUnusedWarehouse(
+                    companyId = state.activeCompanyId,
+                    warehouseId = deleteTarget.id,
+                    warehouseCode = deleteTarget.code,
+                    actor = state.activeUser
+                ) {
+                    deleteTargetWarehouse = null
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -643,7 +752,7 @@ private fun StockAdjustmentDialog(
     onSubmit: (String, String, String, String, Long, Long, String, String) -> Unit
 ) {
     val items = state.commercial.inventoryItems
-    val warehouses = state.commercial.warehouses
+    val warehouses = remember(state.commercial.warehouses) { state.commercial.warehouses.filter { it.isActive } }
     val openPeriod = state.core.fiscalPeriods.firstOrNull { it.status == "open" }
     val offsetAccounts = state.core.accounts.filter { it.isActive && it.currencyCode == state.baseCurrency?.code.orEmpty() }
 
@@ -720,7 +829,7 @@ private fun StockTransferDialog(
     onSubmit: (String, String, String, String, Long) -> Unit
 ) {
     val items = state.commercial.inventoryItems
-    val warehouses = state.commercial.warehouses
+    val warehouses = remember(state.commercial.warehouses) { state.commercial.warehouses.filter { it.isActive } }
     var itemId by remember { mutableStateOf(items.firstOrNull()?.id ?: "") }
     var fromWhId by remember { mutableStateOf(warehouses.getOrNull(0)?.id ?: "") }
     var toWhId by remember { mutableStateOf(warehouses.getOrNull(1)?.id ?: "") }

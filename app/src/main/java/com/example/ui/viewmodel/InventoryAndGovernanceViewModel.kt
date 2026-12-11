@@ -5,10 +5,12 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.entity.ItemBarcodeEntity
 import com.example.data.local.entity.ItemPriceTierEntity
+import com.example.data.local.entity.LocalUserEntity
 import com.example.data.local.entity.StockCountLineEntity
 import com.example.data.local.entity.StockCountSessionEntity
 import com.example.data.repository.InventoryAndGovernanceRepository
 import com.example.data.repository.PartyStatementRepository
+import com.example.domain.inventory.WarehouseDraft
 import com.example.domain.model.AccountType
 import com.example.domain.model.PartyStatementReport
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -312,6 +314,107 @@ class InventoryAndGovernanceViewModel(
             }.onSuccess {
                 _uiState.update { it.copy(isBusy = false, statusMessage = "تم تحديث حوكمة وشريحة تسعير الطرف") }
                 loadPartyStatement(companyId, partyId)
+                onDone()
+            }.onFailure { e ->
+                _uiState.update { it.copy(isBusy = false, errorMessage = e.message) }
+            }
+        }
+    }
+
+    // --- Warehouses CRUD (Phase 1 Batch 1) ---
+
+    fun createWarehouse(
+        companyId: String,
+        draft: WarehouseDraft,
+        actor: LocalUserEntity?,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null) }
+            runCatching {
+                inventoryRepo.createWarehouse(companyId, draft, actor)
+            }.onSuccess { wh ->
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        statusMessage = "تم إنشاء المستودع ${wh.code} — ${wh.nameAr}"
+                    )
+                }
+                onDone()
+            }.onFailure { e ->
+                _uiState.update { it.copy(isBusy = false, errorMessage = e.message) }
+            }
+        }
+    }
+
+    fun updateWarehouse(
+        companyId: String,
+        warehouseId: String,
+        draft: WarehouseDraft,
+        actor: LocalUserEntity?,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null) }
+            runCatching {
+                inventoryRepo.updateWarehouse(companyId, warehouseId, draft, actor)
+            }.onSuccess { wh ->
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        statusMessage = "تم تحديث بيانات المستودع ${wh.code} — ${wh.nameAr}"
+                    )
+                }
+                onDone()
+            }.onFailure { e ->
+                _uiState.update { it.copy(isBusy = false, errorMessage = e.message) }
+            }
+        }
+    }
+
+    fun setWarehouseActive(
+        companyId: String,
+        warehouseId: String,
+        isActive: Boolean,
+        actor: LocalUserEntity?,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null) }
+            runCatching {
+                inventoryRepo.setWarehouseActive(companyId, warehouseId, isActive, actor)
+            }.onSuccess { wh ->
+                val msg = if (wh.isActive) {
+                    "تمت إعادة تفعيل المستودع ${wh.code}"
+                } else {
+                    "تمت أرشفة المستودع ${wh.code}"
+                }
+                _uiState.update { it.copy(isBusy = false, statusMessage = msg) }
+                onDone()
+            }.onFailure { e ->
+                _uiState.update { it.copy(isBusy = false, errorMessage = e.message) }
+            }
+        }
+    }
+
+    fun deleteUnusedWarehouse(
+        companyId: String,
+        warehouseId: String,
+        warehouseCode: String,
+        actor: LocalUserEntity?,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null) }
+            runCatching {
+                inventoryRepo.deleteUnusedWarehouse(companyId, warehouseId, actor)
+            }.onSuccess {
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        statusMessage = "تم حذف المستودع غير المستخدم $warehouseCode نهائياً"
+                    )
+                }
                 onDone()
             }.onFailure { e ->
                 _uiState.update { it.copy(isBusy = false, errorMessage = e.message) }

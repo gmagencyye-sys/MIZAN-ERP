@@ -19,6 +19,7 @@ import com.example.data.local.entity.VoucherEntity
 import com.example.data.local.entity.VoucherLineEntity
 import com.example.data.local.entity.WarehouseEntity
 import com.example.data.local.entity.WarehouseStockEntity
+import com.example.domain.inventory.WarehouseManagementRules
 import com.example.domain.model.DepreciationMethod
 import com.example.domain.model.InvoiceLineCommand
 import com.example.domain.model.InvoiceType
@@ -823,6 +824,7 @@ class CommercialRepository(
                 val item = commercialDao.getInventoryItemById(command.companyId, itemId) ?: return@forEach
                 val warehouse = commercialDao.getWarehouseById(command.companyId, warehouseId)
                     ?: throw LedgerConstraintException("23503", "Warehouse not found.")
+                WarehouseManagementRules.ensureWarehouseActiveForPosting(warehouse, "invoice posting")
                 val totalStockQty = MoneyEngine.safeAdd(line.qtyScaled, line.freeQtyScaled)
 
                 when (command.invoiceType) {
@@ -1058,6 +1060,7 @@ class CommercialRepository(
             ?: throw LedgerConstraintException("23503", "Inventory item not found.")
         val warehouse = commercialDao.getWarehouseById(companyId, warehouseId)
             ?: throw LedgerConstraintException("23503", "Warehouse not found.")
+        WarehouseManagementRules.ensureWarehouseActiveForPosting(warehouse, "stock adjustment")
 
         val totalCost: Long
         val journalLines: List<PostingDraftLine>
@@ -1132,8 +1135,10 @@ class CommercialRepository(
             ?: throw LedgerConstraintException("23503", "Inventory item not found.")
         val fromWh = commercialDao.getWarehouseById(companyId, fromWarehouseId)
             ?: throw LedgerConstraintException("23503", "Source warehouse not found.")
-        commercialDao.getWarehouseById(companyId, toWarehouseId)
+        WarehouseManagementRules.ensureWarehouseActiveForPosting(fromWh, "stock transfer (source)")
+        val toWh = commercialDao.getWarehouseById(companyId, toWarehouseId)
             ?: throw LedgerConstraintException("23503", "Target warehouse not found.")
+        WarehouseManagementRules.ensureWarehouseActiveForPosting(toWh, "stock transfer (destination)")
 
         val transferredCost = applyOutboundStock(companyId, item, fromWh, qtyScaled)
         val unitCost = MoneyEngine.computeWeightedAvgUnitCost(transferredCost, qtyScaled)
