@@ -1,0 +1,82 @@
+# MIZAN v2.0 — دليل الإقلاع والانتقال إلى مشروع `Google AI Studio Full-Stack Web`
+
+- **الغرض:** خارطة تنفيذ عملية جاهزة للاستخدام المباشر فور حسم المالك لجدول التعارضات (`CON-01..CON-09`) وفتح مشروع **Google AI Studio Full-Stack Web** جديد.
+- **مبدأ الصدق التحقّقي:** لا يجوز تخطي أي بوابة من البوابات أدناه أو وسمها `VERIFIED` دون تنفيذ فعلي على الـ SHA الدقيق.
+
+---
+
+## المرحلة أ — متطلبات ما قبل فتح المشروع الجديد (بوابة المالك)
+
+1. مراجعة وتوقيع المالك على الخيارات التسعة في `docs/v2_migration/OWNER_CONFLICT_DECISION_TABLE.md` (`CON-01..CON-09`).
+2. تصدير الحزمة التوثيقية التالية من هذا المشروع إلى مستودع المشروع الجديد (داخل مجلد `/docs/spec/`):
+   - `docs/unified_spec/MIZAN_MASTER_SPEC_V2_0_UNIFIED.md`
+   - `docs/v2_migration/ADR_022_SUPREME_WEB_ARCHITECTURE.md`
+   - `docs/v2_migration/OWNER_CONFLICT_DECISION_TABLE.md` *(بعد توقيع قرارات المالك)*
+   - `docs/v2_migration/POSTGRES_DRIZZLE_SCHEMA_BLUEPRINT.md`
+   - `docs/v2_migration/OPENAPI_REST_ZOD_CONTRACT_CATALOG.md`
+   - `docs/v2_migration/GOLDEN_ACCOUNTING_VECTORS_22.json`
+   - `docs/v2_migration/KOTLIN_FREEZE_CERTIFICATE.md` (كمرجع لحدود التجميد فقط؛ لا يُنقل كود Kotlin إلى مشروع الويب)
+3. *(اختياري تماماً):* إذا رغب المالك لاحقاً بالاطلاع على شيفرات SQL الحرفية لترحيلات `0001..0039` الأصلية كمرجع إضافي، يمكن إرفاق مجلد ملفات `.sql` في المشروع الجديد، لكن المخطط الحالي كافٍ بالكامل لكتابة ترحيلات `Greenfield Native` أنظف وأكثر اتساقاً منذ `0001`.
+
+---
+
+## المرحلة ب — التحقق من بيئة التكلفة الصفرية (`$0`) والبنية التحتية في المشروع الجديد
+
+قبل كتابة أول سطر كود أو تفعيل أي خدمة سحابية في مشروع **Google AI Studio Full-Stack Web**:
+
+| المكون | مسار الإعداد الموصى به | شرط التحقق المالي (`$0`) |
+|---|---|---|
+| بيئة التطبيق (`React + Vite + Node.js/TS`) | مشروع Google AI Studio Full-Stack Web قياسي | يعمل داخل الحصة المجانية / `AI Studio Starter Tier` |
+| المصادقة (`Firebase Authentication`) | Firebase Auth (`Email/Password` + `Google Sign-In`) + `Firebase Admin SDK` في الخادم | خطة Spark المجانية تدعم Firebase Auth دون بطاقة (التحقق من عدم تفعيل SMS/MFA المدفوعة في V1.0 وفق `Q-10`) |
+| قاعدة البيانات (`PostgreSQL 18 + Drizzle`) | 1) اختبارات آلية على `PostgreSQL 18` معزول (`NOBYPASSRLS`)؛ 2) ربط `Cloud SQL for PostgreSQL` فقط بعد التحقق من توفر `AI Studio / Cloud SQL Developer/Starter` بدون رسوم غير معتمدة | **توقف واستأذن المالك** إذا طلب Provisioning ربط بطاقة فوترة |
+| الذكاء الاصطناعي (`Server Gemini`) | استدعاء `Gemini API` من خادم Node.js فقط عبر مفتاح سري في Secrets Panel (`GEMINI_API_KEY`) خلف `AiPrivacySanitizer` | العمل ضمن الحصة المجانية مع فشل صريح `503 QUOTA_EXCEEDED` / `429 RATE_LIMITED` |
+| تخزين المرفقات (`StorageAdapter`) | واجهة تجريد `StorageAdapter` مع تأجيل تفعيل `Google Cloud Storage` حتى `M49 (V1.x)` أو موافقة فوترة صريحة | صفر تكلفة تخزين في `V1.0` |
+| النشر (`Google Cloud Run`) | تجهيز `Dockerfile` و`healthcheck` نظيفين، وتأجيل النشر الفعلي على Cloud Run حتى التحقق من الاستحقاق وموافقة المالك | لا نشر صامت ولا تفعيل فوترة تلقائية |
+
+---
+
+## المرحلة ج — هيكل المستودع المقترح لمشروع الويب الجديد (`Monorepo Clean Layout`)
+
+```text
+mizan-web/
+├── docs/spec/                         # الحزمة الموحدة المنقولة من مشروع التجميد
+├── packages/
+│   ├── contracts/                     # Zod schemas (Envelope, 17 Errors, DTOs) + OpenAPI 3.1 generator
+│   └── accounting-core/               # MoneyEngineTS (BigInt), FX NUMERIC(18,6), 22 Golden Vectors tests
+├── apps/
+│   ├── api/                           # Node.js + TypeScript REST API (/api/v1)
+│   │   ├── src/auth/                  # Firebase Admin SDK + Principal & Active Membership middleware
+│   │   ├── src/db/                    # Drizzle schema, SQL migrations (0001..), mizan_app/internal/owner roles
+│   │   ├── src/modules/               # Modular bounded contexts (ledger, coa, periods, warehouses, sales, ...)
+│   │   ├── src/ai/                    # Server Gemini gateway + AiPrivacySanitizer (read/draft-only)
+│   │   └── tests/pg18/                # Hostile RLS & concurrency tests as mizan_app (NOBYPASSRLS)
+│   └── web/                           # React + TypeScript + Vite + PWA (Static-asset-only SW)
+│       ├── src/design-system/         # RTL/LTR tokens, IBM Plex Sans Arabic + IBM Plex Mono (tnum)
+│       ├── src/features/              # Adaptive UI (360px mobile to wide desktop), in-dialog errors
+│       └── src/api-client/            # Typed client with Idempotency-Key + Lookup on ambiguous network error
+└── vitest.config.ts
+```
+
+---
+
+## المرحلة د — تسلسل التنفيذ الإلزامي وبوابة `Q-12` لكل دفعة
+
+يُحظر البدء بكتابة شيفرة أي وحدة قبل استيفاء بوابتها (`READY FOR MODULE IMPLEMENTATION`):
+
+1. **الدفعة `W0` — النواة الرياضية والعقود (`Zero-DB / Pure Deterministic`):**
+   - تنفيذ `MoneyEngineTS` (`BigInt` مع حارس 64-bit overflow، تقريب `HALF_AWAY_FROM_ZERO`، تحويل `NUMERIC(18,6)`).
+   - تشغيل اختبار **جميع المتجهات الذهبية الـ 22** (`GOLDEN_ACCOUNTING_VECTORS_22.json`) + عكسها التام + اختبارات `canonicalRequestHash (SHA-256)` من `20-DATA §8`.
+   - تنفيذ `CommandEnvelope` و`ResponseEnvelope` وجدول الأخطاء الـ 17 والتحقق من توليد `OpenAPI 3.1`.
+2. **الدفعة `W1` — النواة المحاسبية والعزل (`P0`: الوحدات `1, 2, 3, 55`):**
+   - إنشاء ترحيلات `0001..` (الأدوار الثلاثة `mizan_owner/internal/app`، `principals/workspaces/accounting_entities`، `currencies/exchange_rates/ledger_accounts/journals/fiscal_periods` مع `GiST`، `journal_entries/postings/audit_logs` مع مشغلات `SUM=0` و`Append-Only`، و`ENABLE + FORCE RLS`).
+   - تشغيل مصفوفة الاختبارات العدائية الـ 8 بدور `mizan_app (NOBYPASSRLS)` على PostgreSQL 18 حقيقي.
+3. **الدفعة `W2` — المنصة والأمان والتقارير (`P1`: الوحدات `45, 48, 52, 56, 57, 58`):**
+   - تنفيذ مصفوفة الصلاحيات (`173` مفتاحاً)، بوابة الموافقات `Maker-Checker`، تقارير SQL (الأستاذ العام، ميزان المراجعة)، التصدير الآمن (`CSV` محمي من Formula Injection + `PDF A4` عربي `RTL`)، تمرين استعادة معزول (`Restore Drill`)، واختبارات غياب أي دفتر/Outbox مالي في `React PWA`.
+4. **الدفعة `W3` — الأطراف والمخزون والمستودعات (`P2A`: الوحدات `4, 5, 6, 18..23`):**
+   - تطبيق `OD-15` للأطراف المشتركة المعزولة مالياً، وتقييم `FIFO/WAVG`، و**كافة حراس تحصين المستودعات السبعة الموروثة من دفعة Kotlin 1 (`CON-05`)**.
+5. **الدفعة `W4` — الفوترة والمرتجعات والخزينة والذمم (`P2B`: الوحدات `10, 12, 16, 17, 25..31`):**
+   - استكمال دورات `O2C` و`P2P` والمطابقة البنكية ومطابقة حسابات الرقابة (`GL - Subledger = 0`).
+6. **الدفعة `W5` — الأصول الثابتة والإهلاك والمصروفات وبوابة AI (`P2C`: الوحدات `32, 33, 34` + `Server Gemini`):**
+   - إغلاق `V1.0` بالكامل بـ `33` وحدة مختبرة + بوابة `Server Gemini` خلف `AiPrivacySanitizer` (إن اعتُمد الخيار أ في `CON-07`).
+7. **ما بعد `V1.0` (`V1.x` و`V2+`):**
+   - فتح الوحدات المؤجلة الـ `27` (أو أي وحدة مرقّاة بقرار المالك في `CON-03`) فقط بعد إعداد بطاقة عقدها من المستوى الثالث واجتياز بوابة `Q-12`.
