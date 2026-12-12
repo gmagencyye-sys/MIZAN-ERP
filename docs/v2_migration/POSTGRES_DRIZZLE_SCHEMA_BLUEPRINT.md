@@ -1,4 +1,4 @@
-# MIZAN v2.0 — مخطط قاعدة البيانات المستهدفة (`PostgreSQL 18 + Drizzle ORM + RLS + Triggers`)
+# MIZAN v2.0 — مخطط قاعدة البيانات المستهدفة (`PostgreSQL 16/17/18 Compatibility-Gated + Drizzle ORM + RLS + Triggers`)
 
 - **الحالة التحقّقية:** `DESIGN / BLUEPRINT — ALIGNED WITH ADR-023 & CON-01..CON-15` *(مخطط معماري وتصميمي لبدء بوابة `READY FOR MODULE IMPLEMENTATION` في الخادم الموحد — لا يدّعي تشغيل الترحيلات على قاعدة سحابية حية بعد)*
 - **مرجعية القرار المعماري الأعلى:** `docs/v2_migration/ADR_023_DUAL_NATIVE_UNIFIED_ARCHITECTURE.md` + `docs/v2_migration/OWNER_CONFLICT_DECISION_TABLE.md` (`CON-01..CON-15 OWNER DECIDED`) + `docs/v2_migration/MASTER_CROSSWALK_AND_FEATURE_INVENTORY.md`.
@@ -18,7 +18,7 @@
 | عزل الكيان | `accounting_entity_id UUID NOT NULL` + `UNIQUE (accounting_entity_id, id)` | Composite unique + composite FK | كل علاقة داخل AE تستخدم مفتاحاً خارجياً مركباً `(accounting_entity_id, ref_id)` |
 | التزامن المتفائل | `version BIGINT NOT NULL DEFAULT 1 CHECK (version > 0)` | `bigint` | للجداول القابلة للتعديل والمسودات فقط؛ يُحذف من السطور المرحّلة غير القابلة للتعديل |
 
-> **ملاحظة التنظيف في Greenfield (`CON-01`):** عند الموافقة على الخيار (أ) في `CON-01`، تبدأ قاعدة الويب الجديدة بملكية `accounting_entity_id` أصلياً منذ الترحيل `0001` دون الحاجة لأعمدة `legacy_company_id` التوافقية إلا إذا تقرر لاحقاً استيراد بيانات من تطبيق Kotlin المجمّد.
+> **ملاحظة التنظيف في Greenfield (`CON-01` — معتمد):** بموجب اعتماد الخيار (أ) في `CON-01`، تبدأ قاعدة الويب والخادم الموحّد بملكية `accounting_entity_id` أصلياً منذ الترحيل `0001` دون الحاجة لأعمدة `legacy_company_id` التوافقية إلا عند تفعيل بروتوكول الربط/الترحيل الصريح من عميل Android (`Room v8`).
 
 ---
 
@@ -37,7 +37,7 @@
 
 ---
 
-## 3. خريطة الجداول الأساسية للـ `33` وحدة في `V1.0` (وتقابلها مع `Room v8` و`20-DATA`) `[خاضع لحسم: CON-01, CON-08]`
+## 3. خريطة الجداول الأساسية للـ `33` وحدة في `V1.0` (وتقابلها مع `Room v8` و`20-DATA`) `[محسوم: CON-01, CON-08 — معتمد]`
 
 ### أ. الهوية والوصول (`P0 / P1`)
 - `principals` (`id`, `firebase_uid UNIQUE`, `email`, `status`, `created_at`)
@@ -87,7 +87,7 @@
 - `asset_classes`, `fixed_assets`, `asset_events` (`Append-Only`), `depreciation_books`, `depreciation_runs`, `depreciation_run_lines`, `asset_disposals`
 - `expense_claims`, `expense_lines`
 
-### و. جداول مرجع Kotlin المجمّد المؤجلة لما بعد `V1.0` (`CON-03 / CON-08`)
+### و. جداول عميل Android (`Room v8`) المجدولة في الخادم لما بعد `V1.0` (`CON-03 / CON-08`)
 - `pos_terminals`, `pos_sessions`, `pos_sales` (`M24 — V2+`)
 - `rental_contracts`, `rental_events` (`M44 — V2+`)
 - `employees`, `employment_contracts`, `payroll_runs`, `payslips` (`M36..38 — V2+`)
@@ -111,7 +111,9 @@
 
 ---
 
-## 5. مصفوفة الاختبارات العدائية الإلزامية (`PostgreSQL 18 NOBYPASSRLS`)
+## 5. مصفوفة الاختبارات العدائية الإلزامية (`PostgreSQL NOBYPASSRLS — Compatibility-Gated 16/17/18`)
+
+> **بوابة إصدار PostgreSQL:** لا يُثبَّت إصدار `PostgreSQL 18` كشرط صارم قبل التحقق الفعلي من توافق جميع ترحيلات SQL (`0001..0039` وما بعدها) ومكتبة `Drizzle ORM` وأدوات الاختبار مع الإصدار المستهدف في بيئة اختبار معزولة (`PostgreSQL 16/17/18`).
 
 لا تُقبل أي وحدة في بوابة `READY FOR MODULE IMPLEMENTATION` إلا بعد نجاح الاختبارات التالية بدور `mizan_app` الفعلي (وليس `postgres` أو `mizan_owner` أو محاكاة Mock):
 1. محاولة `SELECT/INSERT/UPDATE/DELETE` عبر مستأجرين (`AE-A` ضد `AE-B`، و`Workspace-1` ضد `Workspace-2`) → تتوقع `SQLSTATE 42501` أو صفر صفوف دون تسريب وجود.

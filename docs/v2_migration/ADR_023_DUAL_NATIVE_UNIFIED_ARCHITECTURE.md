@@ -6,7 +6,7 @@
 - **الحالة:** `OWNER APPROVED DESIGN — SUPREME ACTIVE ARCHITECTURAL REFERENCE`
 - **ما ينسخه هذا القرار (مع حفظه تاريخياً دون حذف):**
   1. ينسخ قرار التجميد النهائي لتطبيق Kotlin/Android في `docs/v2_migration/ADR_022_SUPREME_WEB_ARCHITECTURE.md` و`KOTLIN_FREEZE_CERTIFICATE.md` (يبقيان كسجل تاريخي وبصمة أساس `188/188` للتدقيق).
-  2. ينسخ قرار المكدس القديم في أرشيف `gmagencyye-sys/mizan-accounting-pwa` (`00-INDEX.md` و`AGENTS.md` بتاريخ `2026-12-07`: `Flutter + Hono/Cloudflare Workers + Neon PostgreSQL + Managed Better Auth + Neon Object Storage`) مع **الحفاظ الكامل** على كافة ثوابت المجال والمحاسبة والأمان والعزل (`ADR-002..ADR-007`، `ADR-011..ADR-018`، `ADR-020..ADR-021`) وعلى أصول SQL الـ 41 جدولاً في `migrations/0001..0039` كمرجع معياري.
+  2. ينسخ قرار المكدس التقني القديم في أرشيف `gmagencyye-sys/mizan-accounting-pwa` (`00-INDEX.md` و`AGENTS.md §1` بتاريخ `2026-12-07`: `Flutter + Hono/Cloudflare Workers + Neon PostgreSQL + Managed Better Auth + Neon Object Storage`)، **مع الإبقاء التام على سلطة `AGENTS.md §§0, 2..9` التنفيذية والمحاسبية والأمنية** وكافة ثوابت المجال والعزل (`ADR-002..ADR-007`، `ADR-011..ADR-018`، `ADR-020..ADR-021`) وأصول SQL الـ 41 جدولاً في `migrations/0001..0039` كمرجع معياري (انظر مصفوفة الصلاحيات الكاملة في `ANDROID_COMPLIANCE_AND_SECURITY_AUDIT_REPORT.md §2`).
 - **نطاق الصدق التحقّقي (`ADR-021 / Q-12`):** هذا القرار يثبت التصميم المعماري والحدود الملزِمة، **ولا يمثّل شهادة تنفيذ أو نشر أو تشغيل سحابي**؛ كما لا يفوّض تفعيل الفوترة أو إنشاء موارد Cloud SQL / Cloud Run (`CON-06`)، وتظل كل وحدة خاضعة لبوابة `READY FOR MODULE IMPLEMENTATION` قبل تعديل أي كود.
 
 ---
@@ -14,7 +14,7 @@
 ## 1. السياق والدافع الهندسي (مقارنة المسارات المعمارية)
 
 مرّ المشروع بثلاث مراحل وثائقية وهندسية متراكمة:
-1. **تطبيق Android الأصلي (`MIZAN-ERP` — `/app/`):** `Kotlin + Jetpack Compose + Room v8` (`63` جدولاً، `13` مشغل SQLite، `128` ملف مصدر + `12` حزمة اختبار، `BUILD VERIFIED` و`87/87 TEST VERIFIED` بعد تحصين الدفعة 1 للمستودعات).
+1. **تطبيق Android الأصلي (`MIZAN-ERP` — `/app/`):** `Kotlin + Jetpack Compose + Room v8` (`63` جدولاً، `13` مشغل SQLite، `128` ملف مصدر + `13` حزمة اختبار، `BUILD VERIFIED` و**`93/93 TEST VERIFIED`** في التحقق المستقل الأحدث).
 2. **أرشيف مواصفة وتنفيذ Codex (`mizan-accounting-pwa` عند `226c7c1a`):** `268` ملفاً (`21` وثيقة مواصفة، `60` وحدة، `173` صلاحية، `39` ترحيل PostgreSQL خام ينشئ `41` جدولاً مع `RLS + 75 Triggers + 0 Float`، `66` مسار Hono API، `15` حزمة اختبار PostgreSQL، و`43` ملف Flutter).
 3. **قرار `ADR-022` المؤقت:** اقترح تجميد Android نهائياً والاكتفاء بـ React Web، قبل أن يقرر المالك التراجع عن التجميد للحفاظ على عميل Android الأصلي وبناء منصة Web مستقلة فوق نواة خلفية وقاعدة بيانات سحابية واحدة.
 
@@ -83,7 +83,7 @@
 ## 3. حدود كل مكون والضوابط المُلزِمة
 
 ### أ. تطبيق Android الأصلي (`Kotlin + Jetpack Compose + Room v8`)
-1. **إلغاء التجميد النهائي مع الإبقاء على تجميد المخطط (`Room v8`):** يعود تطبيق Android كعميل أصلي معتمد، بينما يبقى مخطط **`Room v8` (`63` جدولاً) مجمّداً** لا يُرقّى إلى `Room v9` إلا بقرار مستقل وخطة ترحيل غير مدمرة.
+1. **إلغاء التجميد النهائي مع الإبقاء على تجميد المخطط (`Room v8`) وقاعدة التصعيد الصارم:** يعود تطبيق Android كعميل أصلي معتمد، بينما يبقى مخطط **`Room v8` (`63` جدولاً، `8.json`) مجمّداً** لا يُرقّى إلى `Room v9` إلا بقرار مستقل وخطة ترحيل غير مدمرة. وإذا استلزم إصلاح عيب محاسبي أو أمني حرج تغيير مخطط `Room v8`، يُوقَف الإصلاح ويُرفع قرار مستقل للمالك؛ ويُمنع تقديم حل شكلي أو تخفيف الضوابط لمجرد الحفاظ على المخطط.
 2. **الفصل الصارم بين وضعي التشغيل (`CON-02` و`CON-11`):**
    - **`Standalone Local Mode`:** دفتر محلي مستقل داخل Room v8؛ التزامه هو `LOCAL_COMMITTED` فقط ولا يُعرض أبداً كترحيل سحابي.
    - **`Cloud-Linked Mode`:** دفتر سحابي مرجعيته الوحيدة `PostgreSQL` عبر Backend؛ يُمنع الترحيل المحلي للعمليات السحابية المشتركة الحساسة، ويُعرض القبول السحابي بحالة منفصلة `CLOUD_POSTED` بعد التحقق المركزي.
@@ -96,7 +96,7 @@
 
 ### ب. منصة الويب المستقلة (`React + TypeScript + Vite + PWA`)
 1. **منصة ERP كاملة وليست واجهة مساعدة:** تدعم شاشات الحاسوب والهاتف، والعربية `RTL` والإنجليزية `LTR`، والوضع الفاتح والداكن، والطباعة والتصدير الآمن (`A4 / CSV المحمي من Formula Injection / QR القابل للتهيئة`).
-2. **صرامة `Online-Only` (`CON-02`):** لا دفتر أستاذ محلي في المتصفح، لا `IndexedDB` مالي، ولا `Outbox` مالية. **تنبيه تدقيق إلزامي:** وجود `src/pwa/offlineDrafts.ts` و`src/pwa/offlineSync.ts` في أرشيف `mizan-accounting-pwa` القديم يخالف `CON-02` ويجب إزالته/حظره في مسار الويب المستهدف.
+2. **صرامة `Online-Only` (`CON-02`) وتحفّظ `TD-06`:** لا دفتر أستاذ محلي في المتصفح، لا `IndexedDB` مالي، ولا `Outbox` مالية للعمليات السحابية الجديدة. **بند مفتوح غير محسوم (`TD-06: OPEN / UNDECIDED`):** التعامل مع ملفّي `src/pwa/offlineDrafts.ts` و`src/pwa/offlineSync.ts` في أرشيف الويب المنفصل (`mizan-accounting-pwa`) لا يُنفّذ ضمنياً ولا تُحذف أي وظائف أوفلاين قائمة دون قرار مالك مستقل وصريح.
 3. **لا منطق ترحيل ولا صلاحيات حاسمة في العميل:** كافة الحسابات الترحيلية وقرارات الصلاحية تُفرض في الخادم وPostgreSQL.
 
 ### ج. النواة الخلفية الموحّدة وقاعدة البيانات (`Node.js/TS + Drizzle + PostgreSQL`)
@@ -115,8 +115,8 @@
 
 | العنصر | التصنيف الرسمي | الدليل الموثق |
 |---|---|---|
-| تطبيق Android (`Kotlin/Compose/Room v8`) وبناء Gradle | `BUILD VERIFIED` / `TEST VERIFIED` | `./gradlew :app:assembleDebug` (خروج `0`)، `./gradlew :app:testDebugUnitTest --rerun-tasks` (`87/87 PASS` عبر `12` ملف JUnit XML)، `188/188` SHA-256 متطابقة. |
-| أرشيف `mizan-accounting-pwa` (`0001..0039`, `41` جدولاً، `66` مساراً، `15` حزمة اختبار PG) | `CODE PRESENT` (فحص نصي خام) / التشغيل `NOT VERIFIED` | فُحصت الشيفرات الخام الـ `268` مباشرة (`0 Float`، `3` أدوار، `51` `ENABLE RLS`، `73` `FORCE RLS`، `75` Trigger)، لكنها لم تُشغّل هنا لعدم وجود محرك PostgreSQL/Node/Cloudflare حي. |
+| تطبيق Android (`Kotlin/Compose/Room v8`) وبناء Gradle | `BUILD VERIFIED` / `TEST VERIFIED` | `./gradlew :app:assembleDebug :app:testDebugUnitTest --rerun-tasks --console=plain` (خروج `0`، **`93/93 PASS`** عبر `13` ملف JUnit XML)، ومطابقة `181/188` مقابل `KOTLIN_FROZEN_SHA256.json` (+ `7` ملفات من معالجة `TD-01..TD-05` + ثبات `8.json` بنسبة `100%`). |
+| أرشيف `mizan-accounting-pwa` (`0001..0039`, `41` جدولاً، `66` مساراً، `15` حزمة اختبار PG) | `CODE PRESENT` (فحص نصي خام) / التشغيل `NOT VERIFIED` | فُحصت الشيفرات الخام الـ `268` مباشرة (`0 Float`، `3` أدوار، `51` `ENABLE RLS`، `73` `FORCE RLS`، `75` Trigger)، لكنها لم تُشغّل هنا لعدم وجود محرك PostgreSQL حي. |
 | التوافق مع `Cloud SQL / Cloud Run / Billing` | `PROHIBITED` (مؤجل بقرار `CON-06`) | يمنع أي تفعيل أو نشر أو فوترة دون موافقة صريحة مستقلة. |
 | الأجهزة الحقيقية والطابعات الحرارية | `NOT VERIFIED` (`DEVICE VERIFIED: FALSE`) | لا يوجد جهاز فعلي أو محاكي ADB متاح للوكيل في هذه البيئة. |
 
@@ -124,6 +124,7 @@
 
 ## 5. الوثائق المرجعية المرتبطة وبوابة التنفيذ القادمة
 
+- **تقرير التدقيق المستقل الشامل لتطبيق Android ومصفوفة `AGENTS.md`:** `docs/v2_migration/ANDROID_COMPLIANCE_AND_SECURITY_AUDIT_REPORT.md`
 - **جدول القرارات المكتمل (`CON-01..CON-15`):** `docs/v2_migration/OWNER_CONFLICT_DECISION_TABLE.md`
 - **مصفوفة الجرد والتقاطع والحفظ المرحلي:** `docs/v2_migration/MASTER_CROSSWALK_AND_FEATURE_INVENTORY.md`
 - **مخطط PostgreSQL وDrizzle:** `docs/v2_migration/POSTGRES_DRIZZLE_SCHEMA_BLUEPRINT.md`

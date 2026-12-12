@@ -4,9 +4,9 @@
 - **المرجعية المعمارية العليا النشطة:** `docs/v2_migration/ADR_023_DUAL_NATIVE_UNIFIED_ARCHITECTURE.md` *(نسخ `ADR-022`)*
 - **المصادر المُقارنة والمُدقّقة:**
   - **المصدر (أ):** أرشيف Codex الكامل (`gmagencyye-sys/mizan-accounting-pwa` عند `226c7c1a` — `268` ملفاً تشمل الوثائق الـ `21`، `39` ترحيل SQL خام `0001..0039` بـ `41` جدولاً، `66` مسار API، `15` حزمة اختبار PostgreSQL، و`43` ملف Flutter).
-  - **المصدر (ب):** تطبيق Android/Kotlin الأصلي في `gmagencyye-sys/MIZAN-ERP` (`Room v8` — `63` جدولاً، `13` مشغلاً، `128` ملف مصدر، `12` حزمة اختبار، `BUILD VERIFIED` و`87/87 TEST VERIFIED`).
+  - **المصدر (ب):** تطبيق Android/Kotlin الأصلي في `gmagencyye-sys/MIZAN-ERP` (`Room v8` — `63` جدولاً، `13` مشغلاً، `128` ملف مصدر، `13` حزمة اختبار، `BUILD VERIFIED` و**`93/93 TEST VERIFIED`** في التحقق المستقل الأحدث).
   - **المصدر (ج):** القرار المعماري الأعلى المعتمد من المالك (`ADR-023`: المعمارية الثنائية الأصلية — `Android Kotlin/Compose + Standalone Web React/TS/Vite/PWA + Unified Node.js/TS Backend + Cloud SQL PostgreSQL + Firebase Auth + Server Gemini`).
-- **حالة كافة البنود (`CON-01..CON-15`):** **`OWNER DECIDED — RATIFIED (15/15)`** (لا توجد قرارات معلقة على مستوى المعمارية والحوكمة؛ وتخضع كل دفعة تنفيذية لاحقة لبوابة `READY FOR MODULE IMPLEMENTATION`).
+- **حالة البنود المعمارية (`CON-01..CON-15`):** **`OWNER DECIDED — RATIFIED (15/15)`** على مستوى القرارات المعمارية؛ مع الإبقاء الصريح على **قرارات تشغيلية/تدقيقية مفتوحة بانتظار المالك** (`TD-06`, `AUD-08 firestore.rules`, `AUD-09 minor_unit_scale / QTY_SCALE`, `AUD-10 libs.firebase.ai / README.md`، وأي تصعيد يمس مخطط `Room v8`) كما هو مفصّل في `ANDROID_COMPLIANCE_AND_SECURITY_AUDIT_REPORT.md §7`.
 
 ---
 
@@ -39,8 +39,8 @@
 - **الأثر:** يُفصل `accounting_entity_id` عن `company_id` التاريخي، ويُدعم الدفتر الشخصي دون شركة وهمية، وتُعامل الفروع كـ `sites` تشغيلية مع عزل صفوف PostgreSQL عبر مفاتيح مركبة `(accounting_entity_id, id)`.
 
 ### `CON-02` — نموذج العمل المتصل/المحلي (`OWNER DECIDED: Dual-Mode Separated`)
-- **القرار:** الويب `React PWA` يعمل بنمط **`Online-Only` صارم** (لا دفتر محلي ولا `IndexedDB` مالي ولا `offlineDrafts/offlineSync` للعمليات المالية؛ استرداد الغموض عبر `GET /api/v1/entities/{ae_id}/idempotency/{key}` فقط). أما Android الأصلي فيعمل بوضعين منفصلين تماماً: **`Standalone Local Mode`** (`LOCAL_COMMITTED`) و**`Cloud-Linked Mode`** (`CLOUD_POSTED`).
-- **الأثر:** يجب إزالة/حظر `src/pwa/offlineDrafts.ts` و`src/pwa/offlineSync.ts` عند بناء الويب، ومنع أي التباس بصري أو منطقي بين الترحيل المحلي والترحيل السحابي في Android.
+- **القرار:** الويب `React PWA` يعمل بنمط **`Online-Only` صارم** للعمليات المالية الجديدة (لا دفتر محلي ولا `IndexedDB` مالي؛ استرداد الغموض عبر `GET /api/v1/entities/{ae_id}/idempotency/{key}` فقط). أما Android الأصلي فيعمل بوضعين منفصلين تماماً: **`Standalone Local Mode`** (`LOCAL_COMMITTED`) و**`Cloud-Linked Mode`** (`CLOUD_POSTED`).
+- **الأثر وتحفّظ `TD-06`:** منع أي التباس بصري أو منطقي بين الترحيل المحلي والترحيل السحابي في Android. أما البند **`TD-06`** المتعلق بإزالة أو تعديل ملفّي `src/pwa/offlineDrafts.ts` و`src/pwa/offlineSync.ts` في أرشيف الويب المنفصل فيبقى **`OPEN / UNDECIDED`** ولا يُنفّذ ضمنياً قبل قرار مالك مستقل.
 
 ### `CON-03` — سياسة حفظ الميزات والوحدات (`OWNER DECIDED: ALL Phased Policy`)
 - **القرار:** سياسة **`ALL`** — حفظ كافة الوظائف الموجودة في Android (`63` جدول Room) وكافة الوحدات الـ `60` في المواصفة دون دفن أي ميزة، مع تنفيذ مرحلي منضبط (`V1.0 → V1.1 → V1.2 → V2.0`) عبر بوابة `READY FOR MODULE IMPLEMENTATION`.
@@ -48,7 +48,7 @@
 
 ### `CON-04` — مصفوفة الصلاحيات (`OWNER DECIDED: Option A — 173 Keys`)
 - **القرار:** اعتماد `173` مفتاح صلاحية (`resource.action`) عبر الأدوار الخمسة (`owner/admin/accountant/operator/viewer`) + إسقاط الحقول الحساسة (`Field Projection`) + التحقق الحي من العضوية النشطة في قاعدة البيانات داخل نفس المعاملة.
-- **الأثر:** يفرض في الخادم وPostgreSQL RLS ويُسد دين الصلاحية في Android (`actorUserId = "owner"` الافتراضي في `InventoryAndGovernanceRepository`).
+- **الأثر (المحدّث بعد التدقيق المستقل):** يفرض في الخادم وPostgreSQL RLS، وفي Android كشف التدقيق المستقل (`AUD-01`, `AUD-02`) أن `11` مستودعاً تفتقر للتحقق الحي من RBAC ولا تزال هناك قيم افتراضية `"owner"` و`"usr-owner"` في `InventoryAndGovernanceRepository` و`LedgerRepository` و`CommercialRepository` و`DomainModels` (مجدولة للدفعة 2).
 
 ### `CON-05` — دورة حياة المستودعات وحراس التحصين (`OWNER DECIDED: Option A`)
 - **القرار:** دمج حالات المستودع الأربع (`draft/active/suspended/closed`) مع كافة حراس التحصين السبعة المثبتة في الدفعة الأولى (`WAREHOUSE_ARCHIVED_EDIT_FORBIDDEN`, `WAREHOUSE_HAS_NEGATIVE_STOCK`, الفحص المرجعي لـ 7 جداول قبل الحذف، `WAREHOUSE_HAS_PENDING_OPERATIONS`, التحقق الحي للعضوية، عزل المنشأة/الفرع، وفحص `isPostable`).
@@ -59,7 +59,7 @@
 
 ### `CON-07` — الذكاء الاصطناعي (`OWNER DECIDED: Option A — Server Gemini in V1.0`)
 - **القرار:** تشغيل Gemini من الخادم حصراً في `V1.0` خلف `AiPrivacySanitizer` وصلاحيات صريحة (`ai.advisor.read`, `ai.scanner.extract`) وبحظر مطلق للترحيل المالي التلقائي.
-- **الأثر:** تسجيل دين تقني إلزامي لنقل استدعاءات `Firebase.ai.generativeModel` المباشرة في `AiInvoiceScannerViewModel.kt:88` و`AiFinancialAdvisorViewModel.kt:82` إلى بوابة الخادم.
+- **الأثر (المحدّث بعد التدقيق المستقل):** أُزيلت استدعاءات `Firebase.ai.generativeModel` من كود Kotlin ووُجّهت عبر `ServerAiGateway` (`UnconfiguredServerAiGateway` Fail-Closed)، بينما تبقى تبعية `libs.firebase.ai` في `app/build.gradle.kts` (`AUD-10` — بانتظار قرار المالك) وتنفيذ بوابة الخادم الفعلية (`NOT VERIFIED`) مجدولين للدفعات القادمة.
 
 ### `CON-08` — تسمية الجداول والموارد (`OWNER DECIDED: Option A — Canonical Independent Names`)
 - **القرار:** اعتماد التسميات المعيارية المستقلة (`sales_invoices`, `supplier_invoices`, `cash_receipts`, `goods_receipts`, `sales_returns`, `purchase_returns`, `inventory_fifo_layers`, `audit_logs → /audit-events`) في PostgreSQL وDrizzle وOpenAPI، مع جدول مطابقة صريح لأسماء `Room v8` في Android.

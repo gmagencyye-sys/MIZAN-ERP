@@ -67,3 +67,20 @@
 1. يُمنع تعديل أو حذف أي ملف تحت `app/` أو `gradle/` أو `build.gradle.kts` أو `settings.gradle.kts` أو `firestore.rules` أو `debug.keystore*` أو `docs/baseline/*` أو `docs/phase1/*` إلا بأمر فك تجميد صريح ومكتوب من المالك.
 2. لا يُعد وجود هذا التطبيق المجمّد بديلاً عن اجتياز بوابات التحقق الفعلية (`PostgreSQL 18 NOBYPASSRLS`, `Vitest`, `Playwright`, `OpenAPI parity`) في مشروع الويب الجديد.
 3. تظل حالة الفحص على الأجهزة الفيزيائية والطابعات الحقيقية `NOT VERIFIED` / `DEVICE VERIFIED: FALSE`.
+
+---
+
+## 5. ملحق النسخ الحوكمي وإعادة التحقق المستقل (`Governance Supersession Addendum — 2026-12-12`)
+
+> **مبدأ حفظ التاريخ:** أُبقيت الأقسام `1..4` أعلاه بنصها التاريخي الأصلي وتاريخها (`2026-12-12T00:51:00Z`) دون إعادة كتابة أو إخفاء للتعارض السابق؛ ويوثّق هذا الملحق المؤرّخ الوضع الحوكمي النافذ حالياً بناءً على قرار المالك والتدقيق المستقل في الدفعة الأولى (`Batch 1`).
+
+1. **نسخ التجميد الدائم لكود Android/Kotlin:** بموجب `docs/v2_migration/ADR_023_DUAL_NATIVE_UNIFIED_ARCHITECTURE.md` وقرارات المالك `CON-01..CON-15`، أُلغي التجميد الدائم لشجرة `/app/` وعاد تطبيق Android عميلاً أصلياً معتمداً بالتوازي مع منصة الويب المستقلة، مع إبقاء سجل البصمات `docs/v2_migration/KOTLIN_FROZEN_SHA256.json` (`188` مدخلاً) خطّ أساس تاريخياً للمقارنة والتدقيق فقط.
+2. **استمرار تجميد مخطط `Room v8` مع قاعدة التصعيد الصارم:** يظل مخطط `Room v8` (`app/schemas/com.example.data.local.MizanDatabase/8.json`, `version = 8`, `63` جدولاً, `identityHash = a1d6dc6388c58bf16c170de1c4e3c6c3`, `SHA-256 = c86a20fe1e0209d3de5582fa7a97c21136b11fbd731f81b393d4e3737f8dba2d`) **مجمّداً**. وإذا استلزم إصلاح عيب محاسبي أو أمني حرج تعديل هذا المخطط، يُوقَف الإصلاح ويُرفع قرار مستقل للمالك دون تقديم حلول شكلية.
+3. **الفارق المثبت مستقلاً مقابل `KOTLIN_FROZEN_SHA256.json` (`188` مدخلاً):**
+   - `matched = 181` | `changed = 7` | `missing = 0` (بالإضافة إلى ملف اختبار واحد جديد `app/src/test/java/com/example/Adr023TechnicalDebtClosureTest.kt`).
+   - الملفات السبعة المعدّلة بعد خط الأساس تعود لدفعة معالجة `TD-01..TD-05` السابقة: `CloudSyncRepository.kt`, `CompanyProvisioningRepository.kt`, `InventoryAndGovernanceRepository.kt`, `SyncOutboxRepository.kt`, `AiFinancialDomain.kt`, `AiFinancialAdvisorViewModel.kt`, `AiInvoiceScannerViewModel.kt`.
+4. **أمر البناء والاختبار الفعلي المعاد تشغيله مستقلاً** *(بدلاً من الإشارة التاريخية السابقة في §1)*:
+   - الأمر الحقيقي في المشروع: `./gradlew :app:assembleDebug :app:testDebugUnitTest --rerun-tasks --console=plain`
+   - النتيجة المثبتة: `Exit Code = 0` (`BUILD VERIFIED`) و**`93/93 PASS`** عبر **`13`** ملف JUnit XML (`TEST VERIFIED`) — انظر التفاصيل الكاملة والعيوب المفتوحة في `docs/v2_migration/ANDROID_COMPLIANCE_AND_SECURITY_AUDIT_REPORT.md`.
+5. **توافق إصدار PostgreSQL:** الإشارة التاريخية في §4.2 إلى `PostgreSQL 18` تخضع لشرط التحقق الفعلي من توافق الترحيلات وDrizzle والأدوات قبل تثبيت الإصدار النهائي (`PostgreSQL 16/17/18`).
+
