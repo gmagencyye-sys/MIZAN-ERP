@@ -1,7 +1,8 @@
 # MIZAN v2.0 — مخطط قاعدة البيانات المستهدفة (`PostgreSQL 18 + Drizzle ORM + RLS + Triggers`)
 
-- **الحالة التحقّقية:** `DESIGN / BLUEPRINT` *(مخطط معماري وتصميمي لبدء بوابة `READY FOR MODULE IMPLEMENTATION` في مشروع الويب الجديد — لا يدّعي وجود ملفات SQL مُطبّقة على قاعدة حية)*
-- **ملاحظة شفافية حول ترحيلات `0001..0039`:** يحتوي مرجع Codex المستلم (`MIZAN_Codex_Sourcebook_Full_fef3356b.md`) على قائمة الأسماء الكاملة للترحيلات الـ `39` (`0001_core_tenant_and_rbac.sql` حتى `0039_cleanup_legacy_commercial_rls_policies.sql`) وأوصافها الهندسية في `PROJECT_MASTER_STATUS.md`، ولا يحتوي على نصوص شيفرات الـ `.sql` الخام (كما أُشير في القسم `1.5` من المرجع). وعليه يُبنى هذا المخطط كـ **تصميم PostgreSQL/Drizzle نظيف (`Greenfield Native`)** مدمج من `06-DATABASE` و`20-DATA` وملخصات `P0-B` (`41` جدولاً) و`Room v8` (`63` جدولاً) دون ادعاء نسخ حرفي لملفات `.sql` الغائبة.
+- **الحالة التحقّقية:** `DESIGN / BLUEPRINT — ALIGNED WITH ADR-023 & CON-01..CON-15` *(مخطط معماري وتصميمي لبدء بوابة `READY FOR MODULE IMPLEMENTATION` في الخادم الموحد — لا يدّعي تشغيل الترحيلات على قاعدة سحابية حية بعد)*
+- **مرجعية القرار المعماري الأعلى:** `docs/v2_migration/ADR_023_DUAL_NATIVE_UNIFIED_ARCHITECTURE.md` + `docs/v2_migration/OWNER_CONFLICT_DECISION_TABLE.md` (`CON-01..CON-15 OWNER DECIDED`) + `docs/v2_migration/MASTER_CROSSWALK_AND_FEATURE_INVENTORY.md`.
+- **تحديث التحقق من ترحيلات `0001..0039` الخام (`2026-12-12`):** جرى فحص نصوص SQL الخام للترحيلات الـ `39` (`0001_core_tenant_and_rbac.sql` حتى `0039_cleanup_legacy_commercial_rls_policies.sql`) وملف `src/db/schema.ts` داخل الأرشيف المرفق (`mizan-accounting-pwa @ 226c7c1a`): **`CODE PRESENT — RAW SQL VERIFIED`** (`41` جدولاً فيزيائياً مطابقة `41/41` مع Drizzle، **`0` أعمدة `FLOAT/REAL/DOUBLE`**، `3` أدوار `mizan_owner/mizan_internal/mizan_app`، `51` `ENABLE RLS`، `73` `FORCE RLS`، `86` `SECURITY DEFINER`، و`75` Trigger). يظل التنفيذ الفعلي على PostgreSQL حي مصنفاً **`NOT VERIFIED`** في هذه البيئة، كما يُمنع تفعيل Cloud SQL أو الفوترة قبل قرار مستقل (`CON-06`).
 
 ---
 

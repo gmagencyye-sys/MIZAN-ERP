@@ -1,10 +1,12 @@
 # ADR-022 — اعتماد المعمارية العليا الجديدة لمنصة MIZAN (`React PWA + Node.js/TS + REST/Zod/OpenAPI + PostgreSQL/Drizzle + Firebase Auth + Cloud Run + Server Gemini`)
 
-- **معرّف القرار:** `ADR-022` (امتداد رسمي لسلسلة `ADR-001..ADR-021` المعتمدة في `MIZAN MASTER SPECIFICATION v1.0.1`)
-- **تاريخ الاعتماد:** `2026-12-12`
-- **سلطة القرار:** موافقة المالك الرسمية (جلسة Google AI Studio)
-- **الحالة:** `OWNER APPROVED DESIGN — SUPREME ARCHITECTURAL REFERENCE` *(تصميم معماري مُلزِم؛ لا يدّعي إتمام التنفيذ أو النشر في مشروع الويب الجديد بعد)*
-- **الوثائق المتأثرة:** ينسخ جزئياً قرارات المكدس والمزودين في `ADR-001`، `ADR-008`، `ADR-019 (Q-11)`، `OD-08/OD-10/OD-14`، ويُبقي كافة ثوابت المجال والمحاسبة والأمان في `ADR-002..ADR-007` و`ADR-011..ADR-018` و`ADR-020..ADR-021` نافذةً ومُلزِمةً.
+> **تنويه حوكمة — `SUPERSEDED BY ADR-023` (`2026-12-12`):** تم نسخ قرار تجميد تطبيق Android/Kotlin الوارد في هذه الوثيقة رسمياً بقرار المالك في **`docs/v2_migration/ADR_023_DUAL_NATIVE_UNIFIED_ARCHITECTURE.md`** (اعتماد المعمارية الثنائية الأصلية: Android Kotlin/Compose + Web React/TS PWA + Backend موحد + Cloud SQL PostgreSQL + Firebase Auth + Server Gemini + حسم `CON-01..CON-15`). تُحفظ هذه الوثيقة هنا كمرجع تاريخي فقط (`HISTORICAL — SUPERSEDED`) دون حذف.
+
+- **معرّف القرار:** `ADR-022` (امتداد تاريخي لسلسلة `ADR-001..ADR-021`)
+- **تاريخ الاعتماد التاريخي:** `2026-12-12`
+- **سلطة القرار:** موافقة المالك السابقة (منسوخة لاحقاً بـ `ADR-023`)
+- **الحالة:** `SUPERSEDED BY ADR-023 (HISTORICAL RECORD ONLY)`
+- **الوثائق المتأثرة:** تم استيعاب ثوابت المجال والمحاسبة والأمان ومكدس الويب/الخادم منها داخل `ADR-023` مع التراجع عن تجميد عميل Android الأصلي.
 
 ---
 

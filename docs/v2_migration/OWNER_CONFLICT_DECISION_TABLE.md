@@ -1,155 +1,92 @@
-# MIZAN ERP — جدول قرارات التعارض للمالك (`CON-01..CON-09`)
+# MIZAN ERP — جدول قرارات التعارض المحسومة من المالك (`CON-01..CON-15`)
 
-- **تاريخ الإعداد:** `2026-12-12`
-- **قاعدة الحوكمة المُعتمدة من المالك:** *«تسجيل كل تعارض في جدول قرارات للمالك قبل الحسم»* — **يُحظر الحسم الصامت** لأي تعارض بين:
-  - **المصدر (أ):** حزمة مواصفة Codex المعتمدة (`MIZAN MASTER SPECIFICATION v1.0.1 — APPROVED`, 2026-12-07، `00..20`، `P0-B`، `AGENTS/GEMINI`).
-  - **المصدر (ب):** تطبيق Android/Kotlin المجمّد (`Room v8`، `63` جدولاً، `13` مشغلاً، وتحصين الدفعة 1 `Warehouses CRUD` بـ `87/87` اختباراً).
-  - **المصدر (ج):** القرار المعماري الأعلى الجديد (`ADR-022`: `React PWA + Node.js/TS + REST/Zod/OpenAPI + PostgreSQL/Drizzle + Firebase Auth + Cloud Run + Server Gemini`).
-- **حالة كافة البنود حالياً:** `PENDING_OWNER_DECISION` (مفتوحة بانتظار توقيع/اختيار المالك قبل بدء الترميز في مشروع **Google AI Studio Full-Stack Web**).
-
----
-
-## ملخص تنفيذي سريع لمصفوفة التعارضات
-
-| المعرّف | محور التعارض | درجة الأثر | التوصية الهندسية | حالة قرار المالك |
-|---|---|---|---|---|
-| `CON-01` | جذر الملكية والعزل (`Workspace → AE` مقابل `companyId`) | حرج (محاسبي/أمني) | الخيار أ: اعتماد `Principal → Workspace → AE` مع `sites` كأبعاد تشغيلية | `PENDING_OWNER_DECISION` |
-| `CON-02` | سياسة الأوفلاين في `React PWA` (`Online-Only` مقابل مسودات محلية) | حرج (محاسبي/تزامن) | الخيار أ: `Online-Only` للترحيل المالي (`Q-06/ADR-011`) + استعلام `Idempotency-Key` | `PENDING_OWNER_DECISION` |
-| `CON-03` | نطاق الإصدار الأول `V1.0` (`33` وحدة Codex مقابل ميزات Kotlin الإضافية) | مرتفع (منتجي/جدول زمني) | الخيار أ: الالتزام بمصفوفة `33 V1.0` (أو الخيار ب بترقية وحدات محددة صراحةً) | `PENDING_OWNER_DECISION` |
-| `CON-04` | مصفوفة الصلاحيات (`173` مفتاحاً × 5 أدوار مقابل `25` صلاحية Kotlin) | حرج (أمني) | الخيار أ: نموذج Codex الـ `173` مفتاحاً + التحقق الحي للعضوية داخل المعاملة | `PENDING_OWNER_DECISION` |
-| `CON-05` | دورة حياة المستودعات وحماية الحذف والأرشفة (`M19` مقابل الدفعة 1) | مرتفع (مخزون/تكامل) | الخيار أ: دمج حالات Codex الأربع مع كافة حراس التحصين السبعة من Kotlin | `PENDING_OWNER_DECISION` |
-| `CON-06` | استبدال المكدس والمزودين وضوابط `$0` وتخزين المرفقات (`ADR-022`) | مرتفع (بنية/تكلفة) | الخيار أ: اعتماد مكدس Google + `StorageAdapter` يؤجل `GCS` حتى موافقة الفوترة | `PENDING_OWNER_DECISION` |
-| `CON-07` | حوكمة الذكاء الاصطناعي (`Server Gemini`) غير الموجودة في `v1.0.1` | مرتفع (أمني/محاسبي) | الخيار أ: إدماج بوابة AI خادمية قراءة/تحليل فقط خلف `AiPrivacySanitizer` بلا ترحيل آلي | `PENDING_OWNER_DECISION` |
-| `CON-08` | توحيد أسماء الجداول والموارد (`41` جدول `P0-B` مقابل `63` جدول `Room v8`) | متوسط-مرتفع (توافق API) | الخيار أ: تثبيت معجم Codex المعياري (`20-DATA §7`) للـ `33` وحدة وإدراج كيانات Kotlin المؤجلة ضمن خريطة موحدة | `PENDING_OWNER_DECISION` |
-| `CON-09` | أدوار PostgreSQL وعزل `NOBYPASSRLS` على `Cloud SQL` مقابل `Neon` | حرج (أمني/قاعدة بيانات) | الخيار أ: حفظ فصل الأدوار الثلاثة (`mizan_owner/internal/app`) وتكييف دور الترحيل مع Cloud SQL | `PENDING_OWNER_DECISION` |
+- **تاريخ التحديث والاعتماد:** `2026-12-12`
+- **المرجعية المعمارية العليا النشطة:** `docs/v2_migration/ADR_023_DUAL_NATIVE_UNIFIED_ARCHITECTURE.md` *(نسخ `ADR-022`)*
+- **المصادر المُقارنة والمُدقّقة:**
+  - **المصدر (أ):** أرشيف Codex الكامل (`gmagencyye-sys/mizan-accounting-pwa` عند `226c7c1a` — `268` ملفاً تشمل الوثائق الـ `21`، `39` ترحيل SQL خام `0001..0039` بـ `41` جدولاً، `66` مسار API، `15` حزمة اختبار PostgreSQL، و`43` ملف Flutter).
+  - **المصدر (ب):** تطبيق Android/Kotlin الأصلي في `gmagencyye-sys/MIZAN-ERP` (`Room v8` — `63` جدولاً، `13` مشغلاً، `128` ملف مصدر، `12` حزمة اختبار، `BUILD VERIFIED` و`87/87 TEST VERIFIED`).
+  - **المصدر (ج):** القرار المعماري الأعلى المعتمد من المالك (`ADR-023`: المعمارية الثنائية الأصلية — `Android Kotlin/Compose + Standalone Web React/TS/Vite/PWA + Unified Node.js/TS Backend + Cloud SQL PostgreSQL + Firebase Auth + Server Gemini`).
+- **حالة كافة البنود (`CON-01..CON-15`):** **`OWNER DECIDED — RATIFIED (15/15)`** (لا توجد قرارات معلقة على مستوى المعمارية والحوكمة؛ وتخضع كل دفعة تنفيذية لاحقة لبوابة `READY FOR MODULE IMPLEMENTATION`).
 
 ---
 
-## التفاصيل الكاملة لكل تعارض
+## 1. الملخص التنفيذي الشامل (`CON-01..CON-15`)
 
-### `CON-01` — جذر الملكية والعزل متعدد المستأجرين (`Workspace → Accounting Entity` مقابل `companyId`)
-- **المصدر (أ) — Codex `v1.0.1` (`ADR-002`, `OD-03`, `OD-15`, `06-DATABASE §1–2, §10`, `migrations 0014..0039`):**
-  - التسلسل الهرمي: `Principal → Workspace → Accounting Entity (AE)` مع ارتباط اختياري `0..1 Legal Entity` لكل AE، مما يتيح دفتراً شخصياً بدون شركة وهمية (`legacy_company_id IS NULL`) وتعدد الكيانات المحاسبية داخل نفس مساحة العمل، ومشاركة اختيارية لهوية الأطراف (`workspace_party_identities`) مع عزل مالي تام في `accounting_entity_party_links`.
-  - الفروع/المواقع (`sites`) أبعاد تشغيلية وليست دفاتر أستاذ منفصلة.
-- **المصدر (ب) — Kotlin `/app/` (`Room v8`):**
-  - يعتمد `companyId` كجذر ملكية إلزامي مع `branches` مرتبطة بـ `companyId`، ولا يدعم دفتراً شخصياً بدون كيان شركة ولا فصل `Workspace` عن `Accounting Entity`.
-- **الأثر المحاسبي والأمني:** اختيار `companyId` وحده يكسر قرار المالك السابق (`OD-02`, `OD-03`, `ADR-002`) بمنع إنشاء شركة وهمية للدفتر الشخصي ويقيد تعدد الدفاتر. بينما اعتماد `Workspace → AE` يغطي المنشآت التجارية والشخصية معاً ويعزل القيود عبر مفاتيح مركبة `(accounting_entity_id, id)`.
-- **الخيارات:**
-  - **الخيار أ (موصى به):** اعتماد `Principal → Workspace → Accounting Entity (0..1 Legal Entity)` من Codex كبنية أصلية (`Greenfield Native`) في مشروع الويب الجديد، مع إبقاء `sites` للفروع التشغيلية وعدم حمل عبء أعمدة `legacy_company_id` (لأن قاعدة الويب تبدأ نظيفة بلا بيانات قديمة).
-  - **الخيار ب:** الإبقاء على `companyId + branches` كما في Kotlin والتراجع رسمياً عن `ADR-002 / OD-03 / OD-15`.
-- **قرار المالك (`CON-01`):** `[ ] الخيار أ` | `[ ] الخيار ب` | ملاحظات: _______________
-
----
-
-### `CON-02` — سياسة العمل دون اتصال في `React PWA` (`Online-Only` مقابل مسودات/طابور محلي)
-- **المصدر (أ) — Codex `v1.0.1` (`Q-06`, `ADR-011`, `07 §10`, `20 §5.1`):**
-  - عميل الويب **`Online-Only` بصرامة**: لا دفتر أستاذ محلي في المتصفح، لا ترحيل مالي محلي، لا `Outbox` مالية، ولا حفظ افتراضي لمسودات النماذج غير المالية في `IndexedDB`. يقتصر دور `Service Worker` على تخزين الأصول الثابتة (`Static Assets`) فقط، ويُحسم غموض انقطاع الشبكة عبر `GET /api/v1/entities/{ae_id}/idempotency/{key}`.
-- **المصدر (ب/التاريخي) — مقترح نوفمبر 2026 وطبيعة تطبيق Kotlin المحلي:**
-  - تطبيق Kotlin يعمل `Offline-First` بالكامل عبر Room، ووثائق نوفمبر القديمة اقترحت طابور مسودات `IndexedDB` في الويب (وهو ما أُلغي لاحقاً بـ `ADR-009 WITHDRAWN` و`Q-06`).
-- **الأثر المحاسبي والأمني:** تخزين مسودات أو عمليات مالية في `IndexedDB` بالمتصفح يعرّض البيانات لتسرب على الأجهزة المشتركة ويخلق حالات تعارض تزامن مالي معقدة في متصفح قابل لمسح الذاكرة.
-- **الخيارات:**
-  - **الخيار أ (موصى به):** التمسك بـ `Q-06 / ADR-011` في `React PWA`: ترحيل مالي **`Online-Only`** حصراً، `Service Worker` للأصول الثابتة القابلة للتثبيت فقط (`Installable PWA Shell`)، واسترداد نتائج الطلبات الغامضة عبر `Idempotency-Key Lookup`.
-  - **الخيار ب:** السماح بحفظ مسودات واجهة غير مالية مشفرة أو محلية في المتصفح مع بقاء الترحيل المالي `Online-Only` (يتطلب تعديل `Q-06` وسياسة مسح الجلسة).
-- **قرار المالك (`CON-02`):** `[ ] الخيار أ` | `[ ] الخيار ب` | ملاحظات: _______________
+| المعرّف | محور التعارض | قرار المالك النهائي المعتمد | الحالة |
+|---|---|---|---|
+| `CON-01` | جذر الملكية والعزل (`Workspace → AE` مقابل `companyId`) | **الخيار أ:** الهيكل المرن `Principal → Workspace → Accounting Entity → 0..1 Legal Entity + Sites` | `OWNER DECIDED` |
+| `CON-02` | نموذج العمل المتصل/المحلي (`Online-Only` مقابل `Offline-First`) | **الويب `Online-Only` صارم** + **أندرويد بوضعين منفصلين** (`Standalone` و`Cloud-Linked`؛ `LOCAL_COMMITTED != CLOUD_POSTED`) | `OWNER DECIDED` |
+| `CON-03` | حفظ الوظائف وتوزيع الوحدات (`33` مقابل `60` مقابل `63` كياناً) | **سياسة `ALL` المرحلية** (حفظ كافة ميزات Android والـ 60 وحدة وتوزيعها عبر `V1.0 / V1.1 / V1.2 / V2.0` دون دفن أي ميزة) | `OWNER DECIDED` |
+| `CON-04` | مصفوفة الصلاحيات (`173` مفتاحاً مقابل `25` صلاحية) | **الخيار أ:** `173` صلاحية دقيقة (`resource.action`) + التحقق الحي من العضوية داخل قاعدة البيانات | `OWNER DECIDED` |
+| `CON-05` | دورة حياة المستودعات وضوابط الدفعة الأولى | **الخيار أ:** حالات المستودع الأربع (`draft/active/suspended/closed`) + كافة ضوابط التحصين السبعة من الدفعة 1 | `OWNER DECIDED` |
+| `CON-06` | الخدمات السحابية المدفوعة والفوترة (`Cloud SQL / Run / GCS`) | **الخيار أ:** تأجيل تفعيل الخدمات المدفوعة والفوترة؛ عدم إنشاء أو نشر موارد خارجية دون موافقة صريحة منفصلة | `OWNER DECIDED` |
+| `CON-07` | حوكمة الذكاء الاصطناعي (`Server Gemini`) | **الخيار أ:** Gemini محكوم في `V1.0` عبر الخادم حصراً خلف `AiPrivacySanitizer` والصلاحيات، وبحظر مطلق للترحيل المالي التلقائي | `OWNER DECIDED` |
+| `CON-08` | توحيد أسماء الجداول والموارد | **الخيار أ:** اعتماد الأسماء المرجعية المستقلة والواضحة (`sales_invoices`, `supplier_invoices`, `cash_receipts`, `goods_receipts`, `audit_logs → /audit-events`) | `OWNER DECIDED` |
+| `CON-09` | أدوار PostgreSQL وعزل `NOBYPASSRLS` | **الخيار أ:** ثلاثة أدوار منفصلة (`mizan_owner`, `mizan_internal`, `mizan_app` جميعها `NOBYPASSRLS` + `ENABLE/FORCE RLS`) | `OWNER DECIDED` |
+| `CON-10` | استخدام Firestore في البيانات المالية | **منع Firestore مالياً بالكامل:** حظر استخدام Firestore كدفتر أستاذ أو مستودع قيود/فواتير/سندات، وحصر المرجعية السحابية في PostgreSQL | `OWNER DECIDED` |
+| `CON-11` | انتقال وربط الدفتر المحلي بالسحابة (`Standalone → Cloud-Linked`) | **فصل الدفتر المحلي عن السحابي:** منع الدمج الصامت والكتابة المزدوجة؛ إلزام بروتوكول ربط صريح وتصحيح `requestHash` الفارغ في `SyncOutbox` | `OWNER DECIDED` |
+| `CON-12` | تسييل التطبيق والمحافظ المحلية (`MonetizationConfig`) | **الإبقاء على المحافظ المحلية:** عدم حذف `MonetizationConfig` أو المحافظ اليمنية أو التراخيص الموقعة؛ إدارتها كإعدادات قابلة للتهيئة | `OWNER DECIDED` |
+| `CON-13` | الحياد العالمي للقوالب والضرائب وQR | **تهيئة القوالب والضرائب اختيارياً:** تحويل شجرة الحسابات والضرائب (`0%/5%/15%`) و`ZATCA QR` من زرع تلقائي إجباري إلى خيارات تهيئة للمنشأة | `OWNER DECIDED` |
+| `CON-14` | تشفير قاعدة Room المحلية أثناء السكون (`SQLCipher`) | **تخطيط `SQLCipher` لاحقاً:** تسجيل غياب التشفير أثناء السكون كمخاطرة مجدولة لمرحلة `V2.0` دون كسر `Room v8` حالياً | `OWNER DECIDED` |
+| `CON-15` | طوبولوجيا المستودعات ومسار العمل المشترك | **إبقاء `MIZAN-ERP` مستودعاً مستقلاً:** عدم دمج أو نسخ مستودع `mizan-accounting-pwa` فوق `MIZAN-ERP`؛ الاستفادة المرجعية المنضبطة فقط | `OWNER DECIDED` |
 
 ---
 
-### `CON-03` — نطاق الإصدار الأول `V1.0` (`33` وحدة من Codex مقابل الوحدات الإضافية الموجودة في Kotlin)
-- **المصدر (أ) — Codex `v1.0.1` (`Q-07`, `Q-08`, `ADR-017`, `15-IMPLEMENTATION-ROADMAP`):**
-  - جميع الـ `60` وحدة تبقى في الخارطة النهائية، لكن **`V1.0_FIRST_RELEASE` يضم 33 وحدة بالضبط** (`P0=4`, `P1=6`, `P2A=9`, `P2B=11`, `P2C=3`)، بينما تؤجل `27` وحدة إلى `DEFERRED_POST_V1_0` — منها: نقاط البيع (`M24`)، الموارد البشرية والرواتب (`M36-38`)، التأجير (`M44`)، إدارة الفروع (`M47`)، المرفقات (`M49`)، والطباعة المباشرة `A4/80mm` (`M59-60`).
-- **المصدر (ب) — Kotlin `/app/`:**
-  - يتضمن شاشات وجداول عاملة لوحدات مؤجلة في Codex، تحديداً: `POS`، `Rentals / Lease-to-Own`، `HR/Payroll`، `Branches`، `Attachments`، `Tax Rates / Returns`، `Installments / Recurring Invoices`، `ESC/POS Thermal + A4 PDF + ZATCA QR`.
-- **الأثر المنتجي والجدول الزمني:** إدخال كل الـ 60 وحدة في الإصدار الأول يضاعف حجم البناء والاختبارات العدائية ويعرقل سرعة الوصول لإصدار أولي صلب، بينما تأجيلها دون حسم واضح قد يسبب ارتباكاً مقارنة بما رآه المالك في تطبيق Kotlin.
-- **الخيارات:**
-  - **الخيار أ (موصى به):** الالتزام الصارم بمصفوفة Codex المعتمدة (`33` وحدة `V1.0` على ترتيب `P0 → P1 → P2A → P2B → P2C`)، مع توثيق ميزات Kotlin الإضافية كمرجع جاهز لمرحلة `V1.x / V2+` بعد إغلاق `V1.0`.
-  - **الخيار ب:** اعتماد الـ `33` وحدة الأساسية في `V1.0` مع **ترقية انتقائية** لوحدة أو أكثر من قائمة Kotlin (مثل `M47 الفروع` أو `M24 POS` أو `M44 التأجير` أو `إدارة معدلات الضرائب`) إلى دفعة `V1.1` مباشرة بعد `P2C`.
-- **قرار المالك (`CON-03`):** `[ ] الخيار أ (33 وحدة صارمة)` | `[ ] الخيار ب (ترقية انتقائية: ________)` | ملاحظات: _______________
+## 2. التفاصيل التنفيذية والأثر الهندسي للقرارات (`CON-01..CON-15`)
 
----
+### `CON-01` — جذر الملكية والعزل متعدد المستأجرين (`OWNER DECIDED: Option A`)
+- **القرار:** اعتماد `Principal → Workspace → Accounting Entity → 0..1 Legal Entity + Sites`.
+- **الأثر:** يُفصل `accounting_entity_id` عن `company_id` التاريخي، ويُدعم الدفتر الشخصي دون شركة وهمية، وتُعامل الفروع كـ `sites` تشغيلية مع عزل صفوف PostgreSQL عبر مفاتيح مركبة `(accounting_entity_id, id)`.
 
-### `CON-04` — مصفوفة الصلاحيات (`173` مفتاحاً × 5 أدوار AE مقابل `25` صلاحية في Kotlin)
-- **المصدر (أ) — Codex `v1.0.1` (`08-SECURITY`, `19-MODULE-CONTRACT-DETAILS`):**
-  - `5` أدوار أساسية على مستوى AE (`owner`, `admin`, `accountant`, `operator`, `viewer`) + حزم وظيفية (`cashier`, `storekeeper`, `auditor`, `controller`, `approver`)، و**`173` مفتاح صلاحية** بنمط `resource.action` عبر `33` مجالاً، مع إسقاط الحقول الحساسة (`Field Projection` لإخفاء التكلفة والهامش وبيانات الرواتب والتحويل البنكي) ومنع `self-approval`.
-- **المصدر (ب) — Kotlin `/app/`:**
-  - `5` أدوار (`OWNER`, `ADMIN`, `ACCOUNTANT`, `CASHIER`, `VIEWER`) × `25` صلاحية في `MizanPermission`، مع تحسين جوهري أثبتته الدفعة 1: التحقق الحي من العضوية النشطة داخل قاعدة البيانات ضمن نفس المعاملة (وليس الاكتفاء بدور الجلسة).
-- **الأثر الأمني:** الـ `25` صلاحية غير كافية لفصل المهام الدقيق (`create` مقابل `approve` مقابل `post` مقابل `reverse`) في منصة متعددة المستخدمين على الويب.
-- **الخيارات:**
-  - **الخيار أ (موصى به):** اعتماد نموذج Codex الكامل (`5` أدوار AE + `173` مفتاح `resource.action` + `Field Projection` + فصل مهام `Maker-Checker`) مع دمج قاعدة الدفعة 1 من Kotlin (إعادة التحقق الحي من العضوية والصلاحية داخل المعاملة في PostgreSQL + RLS).
-  - **الخيار ب:** البدء بمجموعة مصغرة (`~40` صلاحية) ثم توسيعها لاحقاً (غير موصى به لأنه يتطلب إعادة كتابة سياسات RLS وواجهات الويب لاحقاً).
-- **قرار المالك (`CON-04`):** `[ ] الخيار أ` | `[ ] الخيار ب` | ملاحظات: _______________
+### `CON-02` — نموذج العمل المتصل/المحلي (`OWNER DECIDED: Dual-Mode Separated`)
+- **القرار:** الويب `React PWA` يعمل بنمط **`Online-Only` صارم** (لا دفتر محلي ولا `IndexedDB` مالي ولا `offlineDrafts/offlineSync` للعمليات المالية؛ استرداد الغموض عبر `GET /api/v1/entities/{ae_id}/idempotency/{key}` فقط). أما Android الأصلي فيعمل بوضعين منفصلين تماماً: **`Standalone Local Mode`** (`LOCAL_COMMITTED`) و**`Cloud-Linked Mode`** (`CLOUD_POSTED`).
+- **الأثر:** يجب إزالة/حظر `src/pwa/offlineDrafts.ts` و`src/pwa/offlineSync.ts` عند بناء الويب، ومنع أي التباس بصري أو منطقي بين الترحيل المحلي والترحيل السحابي في Android.
 
----
+### `CON-03` — سياسة حفظ الميزات والوحدات (`OWNER DECIDED: ALL Phased Policy`)
+- **القرار:** سياسة **`ALL`** — حفظ كافة الوظائف الموجودة في Android (`63` جدول Room) وكافة الوحدات الـ `60` في المواصفة دون دفن أي ميزة، مع تنفيذ مرحلي منضبط (`V1.0 → V1.1 → V1.2 → V2.0`) عبر بوابة `READY FOR MODULE IMPLEMENTATION`.
+- **الأثر:** لا تُحذف ولا تُهمّش وحدات التأجير/التمليك، نقاط البيع، الرواتب، الفروع، الأقساط، الفواتير الدورية، الصرافة السريعة، معالج الاستيراد، أو الطباعة الحرارية وA4؛ وتوثّق كاملة في `MASTER_CROSSWALK_AND_FEATURE_INVENTORY.md`.
 
-### `CON-05` — دورة حياة المستودعات وحماية الحذف والأرشفة (`M19` مقابل تحصين الدفعة 1 في Kotlin)
-- **المصدر (أ) — Codex `v1.0.1` (`19-MODULE-CONTRACT-DETAILS §19`):**
-  - دورة حياة المستودع رباعية الحالة: `draft → active → suspended → closed`، مع حظر إغلاق مستودع يحمل رصيداً أو حجزاً أو تحويلاً مفتوحاً.
-- **المصدر (ب) — Kotlin `/app/` (`Phase 1 Batch 1 Hardening`، مختبَر فعلياً بـ `25/25` اختباراً):**
-  - أضاف حراساً تشغيلية دقيقة: منع تعديل المستودع المؤرشف (`WAREHOUSE_ARCHIVED_EDIT_FORBIDDEN`)، منع تعطيل السماح بالمخزون السالب عند وجود رصيد سالب قائم (`WAREHOUSE_HAS_NEGATIVE_STOCK`)، فحص مرجعي عبر `7` جداول قبل الحذف الصلب، ومنع الأرشفة مع وجود عمليات معلقة (`WAREHOUSE_HAS_PENDING_OPERATIONS`).
-- **الأثر التشغيلي والمحاسبي:** الحراس السبعة في الدفعة 1 سدت ثغرات حقيقية كشفتها المراجعة المستقلة، وهي مكملة تماماً لدورة حالات Codex الأربع ولا تتعارض معها جوهرياً.
-- **الخيارات:**
-  - **الخيار أ (موصى به):** دمج الحالتين — اعتماد حالات Codex الأربع (`draft / active / suspended / closed`) مع إلزامية كافة حراس التحصين من الدفعة 1 في Kotlin (قراءة فقط للمغلق/المؤرشف، حارس الرصيد السالب، منع الحذف الصلب مع أي مرجع في الجداول السبع أو استبداله بالأرشفة/الإغلاق فقط، ومنع الإغلاق مع عمليات مفتوحة).
-  - **الخيار ب:** الاكتفاء بحالتين (`active / archived`) مثل Kotlin.
-- **قرار المالك (`CON-05`):** `[ ] الخيار أ` | `[ ] الخيار ب` | ملاحظات: _______________
+### `CON-04` — مصفوفة الصلاحيات (`OWNER DECIDED: Option A — 173 Keys`)
+- **القرار:** اعتماد `173` مفتاح صلاحية (`resource.action`) عبر الأدوار الخمسة (`owner/admin/accountant/operator/viewer`) + إسقاط الحقول الحساسة (`Field Projection`) + التحقق الحي من العضوية النشطة في قاعدة البيانات داخل نفس المعاملة.
+- **الأثر:** يفرض في الخادم وPostgreSQL RLS ويُسد دين الصلاحية في Android (`actorUserId = "owner"` الافتراضي في `InventoryAndGovernanceRepository`).
 
----
+### `CON-05` — دورة حياة المستودعات وحراس التحصين (`OWNER DECIDED: Option A`)
+- **القرار:** دمج حالات المستودع الأربع (`draft/active/suspended/closed`) مع كافة حراس التحصين السبعة المثبتة في الدفعة الأولى (`WAREHOUSE_ARCHIVED_EDIT_FORBIDDEN`, `WAREHOUSE_HAS_NEGATIVE_STOCK`, الفحص المرجعي لـ 7 جداول قبل الحذف، `WAREHOUSE_HAS_PENDING_OPERATIONS`, التحقق الحي للعضوية، عزل المنشأة/الفرع، وفحص `isPostable`).
 
-### `CON-06` — استبدال المكدس والمزودين وضوابط `$0` وتخزين المرفقات (`ADR-022` مقابل `ADR-008 / Q-11`)
-- **المصدر (أ) — Codex `v1.0.1` (`ADR-001`, `ADR-008`, `ADR-019 / Q-11`, `OD-08`):**
-  - يحدد `Neon Free + Cloudflare Workers Free` كخط أساس مجاني، و`Neon Object Storage (uploads, forcePathStyle)` للمرفقات، وبسقف أداء `≤50,000` سطر قيد لكل AE و`≤20` مستخدماً متزامناً و`10s/30s`.
-- **المصدر (ج) — المعمارية العليا المعتمدة (`ADR-022`):**
-  - تستبدل المكدس بـ `React PWA + Node.js/TS + REST/Zod/OpenAPI + PostgreSQL (Drizzle) + Firebase Auth + Cloud Run + Server Gemini`.
-  - **واقع التكلفة على Google Cloud:** تشغيل `Cloud SQL` الإنتاجي و`Google Cloud Storage` و`Cloud Run` قد يتطلب حساب فوترة أو حدود طبقة مجانية مختلفة عن `Neon/Cloudflare`، بينما يتيح مشروع **Google AI Studio Full-Stack Web** البدء ضمن `Starter Tier` ثم التحقق من استحقاق `Cloud Run / Cloud SQL` قبل أي نشر خارجي.
-- **الأثر المالي والتشغيلي:** افتراض أن `GCS` أو `Cloud SQL` مجاني دائماً بدون تحقق يخرق قاعدة الصفر دولار والصدق الهندسي.
-- **الخيارات:**
-  - **الخيار أ (موصى به):** تثبيت `ADR-022` مع: (1) إبقاء سقوف الأداء نفسها (`≤50,000` سطر/AE، `≤20` متزامناً، `10s/30s`، وفشل صريح `429/503`)؛ (2) تجريد تخزين المرفقات خلف `StorageAdapter` مع تأجيل تفعيل `GCS` الفعلي حتى `M49 (V1.x)` أو موافقة فوترة صريحة من المالك؛ (3) ربط النشر على `Cloud Run / Cloud SQL` بتحقق حي للاستحقاق والتكلفة وموافقة نشر مستقلة.
-  - **الخيار ب:** اشتراط توفير تخزين مرفقات فعلي داخل `V1.0` منذ اليوم الأول (يتطلب تحديد مزود مقبول مجاناً أو موافقة فوترة `GCS`).
-- **قرار المالك (`CON-06`):** `[ ] الخيار أ` | `[ ] الخيار ب` | ملاحظات: _______________
+### `CON-06` — الخدمات المدفوعة والفوترة (`OWNER DECIDED: Option A — Deferred`)
+- **القرار:** تأجيل تفعيل أي خدمة سحابية مدفوعة أو ربط فوترة (`Cloud SQL`, `Cloud Run`, `GCS`, مفاتيح مدفوعة).
+- **الأثر:** أي إنشاء مورد خارجي أو نشر إنتاجي محظور (`PROHIBITED`) حتى قرار مالك مستقل؛ والاعتماد مؤقتاً على `StorageAdapter` مجرد واختبارات معزولة.
 
----
+### `CON-07` — الذكاء الاصطناعي (`OWNER DECIDED: Option A — Server Gemini in V1.0`)
+- **القرار:** تشغيل Gemini من الخادم حصراً في `V1.0` خلف `AiPrivacySanitizer` وصلاحيات صريحة (`ai.advisor.read`, `ai.scanner.extract`) وبحظر مطلق للترحيل المالي التلقائي.
+- **الأثر:** تسجيل دين تقني إلزامي لنقل استدعاءات `Firebase.ai.generativeModel` المباشرة في `AiInvoiceScannerViewModel.kt:88` و`AiFinancialAdvisorViewModel.kt:82` إلى بوابة الخادم.
 
-### `CON-07` — حوكمة قدرات الذكاء الاصطناعي (`Server Gemini`) غير المشمولة في `Codex v1.0.1`
-- **المصدر (أ) — Codex `v1.0.1` (`00..20`):**
-  - لا يحتوي على أي وحدة ذكاء اصطناعي أو نقاط نهاية Gemini أو مفاتيح صلاحية `ai.*`.
-- **المصدر (ب + ج) — Kotlin `/app/` + المعمارية العليا المعتمدة (`Server Gemini`):**
-  - تتضمن المنصة قدرات Gemini عبر الخادم الخلفي (`Server-Side Gemini API`): استخراج مسودات الفواتير من الصور/النصوص (`Invoice Scanner`)، والمستشار المالي التحليلي (`Financial Advisor`)، مع طبقة تنقية خصوصية (`AiPrivacySanitizer`) تحجب الهويات والبيانات الحساسة قبل الإرسال.
-- **الأثر المحاسبي والأمني:** ترك Gemini دون حوكمة صريحة في المواصفة قد يفتح ثغرة تسريب PII أو ترحيل قيود مالية بهلوسة نموذجية أو تجاوز حصص API.
-- **الخيارات:**
-  - **الخيار أ (موصى به):** إدراج ملحق رسمي في المواصفة الموحدة `v2.0` (`AI Governance Extension`):
-    1. استدعاء Gemini يتم **حصراً من خادم Node.js Backend** (لا مفاتيح ولا استدعاء مباشر من المتصفح).
-    2. **حظر مطلق للترحيل الآلي:** مخرجات AI هي *تحليلات للقراءة* أو *مسودات مقترحة (`draft suggestion`)* يراجعها ويعتمدها مستخدم مخوّل عبر أوامر النظام القياسية (`Zod + Idempotency-Key`).
-    3. إلزامية `AiPrivacySanitizer` قبل أي طلب لنموذج Gemini، وربط الاستعلامات بصلاحيات صريحة (`ai.advisor.read`، `ai.scanner.extract`، وفحص `inventory.cost.read` قبل إرسال أي تكلفة أو هامش).
-    4. فشل أنيق (`503 QUOTA_EXCEEDED` أو `429 RATE_LIMITED`) عند نفاد حصة Gemini دون تعطيل أي عملية محاسبية.
-  - **الخيار ب:** تأجيل كامل قدرات Gemini إلى ما بعد `V1.0` (`V1.x`).
-- **قرار المالك (`CON-07`):** `[ ] الخيار أ (إدراج محكوم في v2.0)` | `[ ] الخيار ب (تأجيل إلى V1.x)` | ملاحظات: _______________
+### `CON-08` — تسمية الجداول والموارد (`OWNER DECIDED: Option A — Canonical Independent Names`)
+- **القرار:** اعتماد التسميات المعيارية المستقلة (`sales_invoices`, `supplier_invoices`, `cash_receipts`, `goods_receipts`, `sales_returns`, `purchase_returns`, `inventory_fifo_layers`, `audit_logs → /audit-events`) في PostgreSQL وDrizzle وOpenAPI، مع جدول مطابقة صريح لأسماء `Room v8` في Android.
 
----
+### `CON-09` — أدوار PostgreSQL والعزل (`OWNER DECIDED: Option A — 3 Roles`)
+- **القرار:** الإبقاء على الأدوار الثلاثة (`mizan_owner`, `mizan_internal`, `mizan_app` جميعها `NOSUPERUSER NOBYPASSRLS` + `ENABLE/FORCE RLS` + `SECURITY DEFINER SET search_path = pg_catalog, pg_temp`) مع استبدال `neondb_owner` بدور ترحيل مخصص لـ Cloud SQL (`mizan_migrator`).
 
-### `CON-08` — توحيد أسماء الجداول والموارد (`41` جدول `P0-B` + `20-DATA` مقابل `63` جدول `Room v8`)
-- **المصدر (أ) — Codex `v1.0.1` (`06-DATABASE §8`, `20-DATA §7`, `P0-B`):**
-  - يحظر الأسماء العامة الغامضة (`/receipts`, `/returns`, `entity_memberships`, `matches`, `cost_layers`) ويفرض التسميات المعيارية: `goods_receipts` (`/goods-receipts`)، `cash_receipts` (`/cash-receipts`)، `sales_returns` (`/sales-returns`)، `purchase_returns` (`/purchase-returns`)، `workspace_memberships`، `accounting_entity_memberships`، `reconciliation_matches`، `inventory_fifo_layers`، والربط الحصري `audit_logs → /audit-events`.
-- **المصدر (ب) — Kotlin `/app/` (`Room v8` — `63` جدولاً):**
-  - يستخدم جداول مثل `invoices` (موحدة مبيعات/مشتريات)، `vouchers` (سندات قبض/صرف عامة)، `tax_rates`، `tax_returns`، `rental_contracts`، `installment_plans`، `recurring_invoices`، `pos_sessions`، `audit_logs`.
-- **الأثر التقني:** توحيد القاموس يمنع تضارب عقود OpenAPI وDrizzle ويجعل الموارد متوافقة مع الاختبارات المعيارية في `20-DATA`.
-- **الخيارات:**
-  - **الخيار أ (موصى به):** اعتماد معجم Codex المعياري (`06 §8`, `20 §7`) كاسم وحيد لكافة الجداول والمسارات في `PostgreSQL / Drizzle / OpenAPI` (بما يشمل فصل `sales_invoices` عن `supplier_invoices` و`cash_receipts` عن `goods_receipts` وربط `audit_logs → /audit-events`)، وتخصيص مسميات معيارية واضحة لكيانات Kotlin المؤجلة عند فتح وحداتها لاحقاً.
-  - **الخيار ب:** الإبقاء على جدول `invoices` الموحد و`vouchers` الموحد كما في Room v8 (يخالف `20-DATA §7` ويتطلب إعادة صياغة عقود `M10/M16/M28`).
-- **قرار المالك (`CON-08`):** `[ ] الخيار أ` | `[ ] الخيار ب` | ملاحظات: _______________
+### `CON-10` — إنهاء الدور المالي لـ Firestore (`OWNER DECIDED: Prohibited for Financial Data`)
+- **القرار:** منع استخدام Firestore كدفتر مالي أو مخزن فواتير/قيود/سندات/مخزون نهائياً.
+- **الأثر:** جدولة تفكيك المسارات المالية في `CloudSyncRepository.kt` (`journalEntries`, `invoices`, `vouchers`, `branches`, `members`, `invites`) واستبدالها بعقد REST الخادمي الموحّد (`PostgreSQL`)، مع الإبقاء فقط على `Firebase Authentication` كهوية موحدة (وتقييم فصل أي بيانات غير مالية مثل `beta_feedback` بوضوح).
 
----
+### `CON-11` — فصل الدفتر المحلي عن السحابي وبروتوكول الانتقال (`OWNER DECIDED: Strictly Separated`)
+- **القرار:** فصل صارم بين `Standalone Local Mode` و`Cloud-Linked Mode` دون دمج صامت أو كتابة متنافسة على دفتر واحد.
+- **الأثر:** توثيق بروتوكول الربط/الترحيل الصريح وإلزام تصحيح القيمة الافتراضية `requestHash = ""` في `SyncOutboxRepository.kt` قبل السماح بأي مزامنة سحابية عبر الخادم.
 
-### `CON-09` — نموذج أدوار PostgreSQL وعزل `NOBYPASSRLS` على `Cloud SQL` مقابل `Neon`
-- **المصدر (أ) — Codex `v1.0.1` (`06 §4`, `08 §4`, `migrations 0009, 0019, 0039`):**
-  - يفترض فصل 3 أدوار تطبيقية (`mizan_owner NOLOGIN NOBYPASSRLS`، `mizan_internal NOLOGIN NOBYPASSRLS`، `mizan_app LOGIN NOBYPASSRLS`) ودور ترحيلات منفصل كان في Neon يُسمى `neondb_owner`، مع `ENABLE + FORCE ROW LEVEL SECURITY` و`SECURITY DEFINER SET search_path = pg_catalog, pg_temp`.
-- **المصدر (ج) — `Cloud SQL for PostgreSQL`:**
-  - في `Cloud SQL` يُنشأ دور إداري افتراضي (`postgres` ضمن `cloudsqlsuperuser` وليس superuser كاملاً)، ويمكنه إنشاء أدوار `NOSUPERUSER NOBYPASSRLS` (`mizan_owner`, `mizan_internal`, `mizan_app`) بشرط التحقق من صلاحيات `SET ROLE` وملكية الكائنات (`ALTER TABLE ... OWNER TO mizan_owner`) في مثيل `Cloud SQL` المعزول (أو `PostgreSQL 18` المعزول في CI).
-- **الأثر الأمني:** تشغيل التطبيق بدور `postgres` أو أي دور يملك `BYPASSRLS` أو يملك الجداول يعطّل فعلياً حماية RLS ويكسر `ADR-006`.
-- **الخيارات:**
-  - **الخيار أ (موصى به):** الحفاظ التام على نموذج الأدوار الثلاثة (`mizan_owner`, `mizan_internal`, `mizan_app` جميعها `NOSUPERUSER NOBYPASSRLS`) واستبدال اسم دور الترحيل `neondb_owner` بمتغير/دور ترحيل معزول (`mizan_migrator` أو دور Cloud SQL المخصص للترحيلات فقط)، مع إلزام اختبار مصفوفة RLS العدائية بدور `mizan_app` على PostgreSQL 18 حقيقي قبل قبول أي وحدة.
-  - **الخيار ب:** استخدام دور تطبيقي واحد `mizan_app` فقط مع `FORCE RLS` بدون `mizan_internal` (يضعف عزل دوال الترحيل والتدقيق المحمية؛ غير موصى به).
-- **قرار المالك (`CON-09`):** `[ ] الخيار أ` | `[ ] الخيار ب` | ملاحظات: _______________
+### `CON-12` — تسييل التطبيق والمحافظ المحلية (`OWNER DECIDED: Retain Local Wallets`)
+- **القرار:** الإبقاء على المحافظ المحلية والتسييل والتراخيص الموقّعة القائمة (`MonetizationConfig.kt`، المحافظ اليمنية، `ECDSA`، عدادات الحصص).
+- **الأثر:** يُمنع حذف `MonetizationConfig.kt` أو جداول `quota_usage_counters` و`local_license_state`؛ وتُنظَّم مستقبلاً عبر إعدادات قابلة للتهيئة بالخادم دون المساس بالعمل المحلي القائم.
 
----
+### `CON-13` — الحياد العالمي للقوالب والضرائب (`OWNER DECIDED: Optional Configurable Setup`)
+- **القرار:** جعل القوالب المحاسبية والضرائب (`EXEMPT-0 / TAX-5 / VAT-15`) وترميز `ZATCA QR` **اختيارية قابلة للتهيئة** يختارها المستخدم أو المنشأة، بدلاً من فرضها تلقائياً عند إنشاء كل منشأة جديدة.
+- **الأثر:** تسجيل مهمة تعديل `CompanyProvisioningRepository.kt` لتحويل الزرع التلقائي للضرائب وشجرة الحسابات و`24` خريطة ترحيل إلى معالج تهيئة اختياري متوافق مع `ADR-007`.
 
-## بوابة توقيع المالك قبل فتح مشروع الويب الجديد
+### `CON-14` — تشفير قاعدة Room المحلية (`OWNER DECIDED: Plan SQLCipher Later`)
+- **القرار:** تخطيط `SQLCipher` (+ `Argon2id/HKDF` لمفتاح الاسترداد) لمرحلة لاحقة (`V2.0`) دون كسر `Room v8` حالياً.
+- **الأثر:** تبقى `.mizanbak v3` مشفرة بـ `PBKDF2-SHA256 210k + AES-256-GCM`، وتُوثّق حالة قاعدة Room الحية غير المشفرة أثناء السكون كـ `KNOWN ACCEPTED RISK — SCHEDULED FOR V2.0`.
 
-> **ملاحظة حوكمة:** تم إعداد المواصفة الموحدة `MIZAN v2.0` وحزمة الترحيل بناءً على **التوصيات الهندسية (الخيار أ)** مع تعليم كل موضع مرتبط بتعارض (`CON-01..CON-09`) بوسم **`[خاضع لحسم المالك: CON-XX]`** بحيث يمكن تحديثه فوراً إذا اختار المالك بديلاً آخر قبل بدء التنفيذ في مشروع **Google AI Studio Full-Stack Web**.
+### `CON-15` — طوبولوجيا المستودعات (`OWNER DECIDED: Keep MIZAN-ERP Independent`)
+- **القرار:** إبقاء مستودع `gmagencyye-sys/MIZAN-ERP` مستقلاً عن `gmagencyye-sys/mizan-accounting-pwa`.
+- **الأثر:** يُحظر استيراد أو نسخ ملفات `mizan-accounting-pwa` فوق شجرة `MIZAN-ERP`؛ ويُستخدم الأرشيف المرفق كمرجع موثق لاستلهام الترحيلات (`0001..0039`) والعقود فقط ضمن خطة تنفيذ منفصلة يعتمدها المالك.

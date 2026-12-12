@@ -1,7 +1,7 @@
 # MIZAN v2.0 — كتالوج عقود `REST + Zod + OpenAPI 3.1`
 
-- **الحالة التحقّقية:** `DESIGN / BINDING CONTRACT CATALOG` (مشتق من `20-DATA-AND-API-CONTRACT-CATALOG.md §§4–9` و`07-BACKEND-API-AND-INTEGRATIONS.md` ومواءَم مع `ADR-022` — `Node.js/TS + Firebase Auth + Server Gemini`)
-- **المسار الأساسي الموحّد:** `/api/v1`
+- **الحالة التحقّقية:** `DESIGN / BINDING CONTRACT CATALOG — ALIGNED WITH ADR-023` (مشتق من `20-DATA-AND-API-CONTRACT-CATALOG.md §§4–9` و`07-BACKEND-API-AND-INTEGRATIONS.md` ومواءَم مع `ADR-023` وقرارات `CON-01..CON-15`: عميلان أصليان `Android Kotlin/Compose` + `Web React/TS PWA` فوق خادم `Node.js/TS` واحد + `Firebase Auth` + `Server Gemini`)
+- **المسار الأساسي الموحّد:** `/api/v1` *(يخدم عميل Android في وضع `Cloud-Linked` ومنصة الويب `Online-Only` بنفس العقود دون أي محرك محاسبي موازٍ؛ Firestore محظور مالياً وفق `CON-10`)*
 - **صيغة البيانات:** `application/json; charset=utf-8` (يُمنع استخدام الفواصل العائمة `number` لأي مبلغ مالي؛ كافة المبالغ نصوص عشرية دقيقة لـ `BIGINT`).
 - **التحقق الثنائي:** `Zod` يتحقق من **الإدخال والإخراج** عند كافة حدود الثقة مع رفض الحقول غير المعرّفة (`z.strictObject` / `additionalProperties: false`)، وتوليد وثيقة **OpenAPI 3.1** آلياً من مخططات Zod وفحص تطابقها في CI.
 
@@ -10,7 +10,7 @@
 ## 1. سلسلة المصادقة والسياق (`Firebase Auth + Server RBAC`)
 
 1. **التحقق من الهوية (`Authentication`):**
-   - يرسل عميل `React PWA` رمز `Authorization: Bearer <Firebase ID Token>` (أو جلسة Cookie آمنة `HttpOnly; Secure; SameSite=Lax` مصحوبة بحماية `CSRF/Origin` لطلبات التعديل).
+   - يرسل كل من عميل `React PWA` وعميل `Android (Cloud-Linked)` رمز `Authorization: Bearer <Firebase ID Token>` (أو جلسة Cookie آمنة `HttpOnly; Secure; SameSite=Lax` على الويب مصحوبة بحماية `CSRF/Origin` لطلبات التعديل).
    - يتحقق خادم Node.js عبر **`Firebase Admin SDK`** (`verifyIdToken(token, /* checkRevoked */ true)`)، ويرفض أي جلسة مجهولة (`signInAnonymously` محظور تماماً).
 2. **ربط الهوية الداخلية (`Principal Resolution`):**
    - يُحوَّل `firebase_uid` إلى `principal_id (UUID)` داخلي من جدول `principals`.

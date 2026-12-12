@@ -1,10 +1,12 @@
-# MIZAN ERP — شهادة تجميد مرجع تطبيق Android/Kotlin (`FROZEN_REFERENCE — READ ONLY`)
+# MIZAN ERP — شهادة تجميد مرجع تطبيق Android/Kotlin (`HISTORICAL FREEZE BASELINE — SUPERSEDED BY ADR-023`)
 
-- **تاريخ التجميد الرسمي:** `2026-12-12T00:51:00Z`
-- **الحالة التنظيمية:** `FROZEN_REFERENCE — READ ONLY` (مجمّد للقراءة والمرجعية فقط بأمر المالك)
+> **تحديث حوكمة (`2026-12-12` — `ADR-023`):** أُلغي التجميد الدائم لتطبيق Android/Kotlin بقرار المالك في **`docs/v2_migration/ADR_023_DUAL_NATIVE_UNIFIED_ARCHITECTURE.md`** ليعود التطبيق عميلاً أصلياً معتمداً إلى جانب منصة الويب المستقلة. تبقى هذه الشهادة وسجل البصمات **`KOTLIN_FROZEN_SHA256.json` (`188/188`)** مرجعاً للتحقق من سلامة خط الأساس، ويظل مخطط **`Room v8` مجمّداً** ولا يُعدَّل أي ملف تحت `/app/` قبل موافقة صريحة على الدفعة البرمجية القادمة.
+
+- **تاريخ التجميد التاريخي:** `2026-12-12T00:51:00Z`
+- **الحالة التنظيمية الحالية:** `HISTORICAL BASELINE SNAPSHOT — ACTIVE ANDROID CLIENT RESTORED UNDER ADR-023 (ROOM v8 SCHEMA REMAINS FROZEN)`
 - **سجل البصمات الكامل:** `docs/v2_migration/KOTLIN_FROZEN_SHA256.json`
 - **بصمة SHA-256 لسجل التجميد:** `8014a49cd05e5c6b2ae09bc623ac015d33b91894ffc3c900bb159aa5e36672ef`
-- **مرجعية القرار المعماري الأعلى:** `docs/v2_migration/ADR_022_SUPREME_WEB_ARCHITECTURE.md`
+- **مرجعية القرار المعماري الأعلى النشط:** `docs/v2_migration/ADR_023_DUAL_NATIVE_UNIFIED_ARCHITECTURE.md` *(نسخ `ADR-022`)*
 
 ---
 

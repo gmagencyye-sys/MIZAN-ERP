@@ -1,31 +1,33 @@
-# المواصفة الموحدة العليا لمنصة ميزان — `MIZAN MASTER SPECIFICATION v2.0` (UNIFIED DRAFT FOR OWNER SIGN-OFF)
+# المواصفة الموحدة العليا لمنصة ميزان — `MIZAN MASTER SPECIFICATION v2.0` (`ALIGNED WITH ADR-023 & CON-01..CON-15`)
 
-- **الإصدار:** `v2.0.0-unified-draft` (يدمج `Codex v1.0.1 — APPROVED 2026-12-07` + تحصينات مرجع `Kotlin Room v8` المجمّد + المعمارية العليا `ADR-022`)
-- **تاريخ الإعداد:** `2026-12-12`
-- **حالة الاعتماد الحالية:** `DESIGN / READY FOR OWNER CONFLICT RESOLUTION (CON-01..CON-09)`
+- **الإصدار:** `v2.0.1-dual-native` (يدمج `Codex v1.0.1 — APPROVED 2026-12-07` + أرشيف SQL الخام `0001..0039` + تطبيق `Android Kotlin/Compose Room v8` النشط + المعمارية العليا `ADR-023`)
+- **تاريخ التحديث:** `2026-12-12`
+- **حالة الاعتماد الحالية:** `OWNER ARCHITECTURAL DECISIONS RATIFIED (ADR-023 + CON-01..CON-15) — MODULE IMPLEMENTATION GATED`
 - **المراجع المُلزِمة المرتبطة:**
-  - شهادة تجميد Kotlin: `docs/v2_migration/KOTLIN_FREEZE_CERTIFICATE.md` + `KOTLIN_FROZEN_SHA256.json`
-  - القرار المعماري الأعلى: `docs/v2_migration/ADR_022_SUPREME_WEB_ARCHITECTURE.md`
-  - جدول قرارات التعارض: `docs/v2_migration/OWNER_CONFLICT_DECISION_TABLE.md` (`CON-01..CON-09`)
+  - القرار المعماري الأعلى النشط: `docs/v2_migration/ADR_023_DUAL_NATIVE_UNIFIED_ARCHITECTURE.md` *(نسخ `ADR-022`)*
+  - جدول قرارات المالك المحسومة: `docs/v2_migration/OWNER_CONFLICT_DECISION_TABLE.md` (`CON-01..CON-15 OWNER DECIDED`)
+  - مصفوفة الجرد والتقاطع وحفظ الميزات: `docs/v2_migration/MASTER_CROSSWALK_AND_FEATURE_INVENTORY.md` (`63` Room + `41` PostgreSQL + `60` وحدة + `TD-01..TD-07`)
+  - سجل بصمات الأساس لـ Kotlin: `docs/v2_migration/KOTLIN_FREEZE_CERTIFICATE.md` + `KOTLIN_FROZEN_SHA256.json` (`188/188` بصمة أساس تاريخية)
   - مخطط البيانات وDrizzle: `docs/v2_migration/POSTGRES_DRIZZLE_SCHEMA_BLUEPRINT.md`
   - كتالوج REST/Zod/OpenAPI: `docs/v2_migration/OPENAPI_REST_ZOD_CONTRACT_CATALOG.md`
   - حزمة المتجهات الذهبية الـ 22: `docs/v2_migration/GOLDEN_ACCOUNTING_VECTORS_22.json`
-  - دليل إقلاع مشروع الويب: `docs/v2_migration/WEB_FULLSTACK_BOOTSTRAP_HANDOFF.md`
-- **ملاحظة تاريخية:** تبقى الوثيقة السابقة `docs/unified_spec/MIZAN_EXECUTIVE_REPORT_AND_UNIFIED_SPEC.md` (ما قبل استلام مرجع Codex) محفوظةً كمرجع تاريخي دون حذف، بينما تحل هذه الوثيقة (`v2.0`) محلها كمرجعية عليا موحدة.
+  - دليل إقلاع الويب والخادم الموحّد: `docs/v2_migration/WEB_FULLSTACK_BOOTSTRAP_HANDOFF.md`
+- **ملاحظة تاريخية:** تبقى `ADR_022_SUPREME_WEB_ARCHITECTURE.md` و`MIZAN_EXECUTIVE_REPORT_AND_UNIFIED_SPEC.md` محفوظتين كمرجع تاريخي (`SUPERSEDED`) دون حذف.
 
 ---
 
-## 1. هوية النظام والمعمارية العليا المعتمدة (`ADR-022`)
+## 1. هوية النظام والمعمارية العليا المعتمدة (`ADR-023`)
 
-منصة **MIZAN ERP** نظام محاسبي ومالي وإداري محايد عالمياً (`Global-Neutral`) يعمل بمبدأ القيد المزدوج الصارم والدفتر غير القابل للتعديل، ويُبنى على المرجعية العليا المعتمدة من المالك:
+منصة **MIZAN ERP** نظام محاسبي ومالي وإداري محايد عالمياً (`Global-Neutral` مع قوالب وضرائب اختيارية — `CON-13`) يعمل بمبدأ القيد المزدوج الصارم والدفتر غير القابل للتعديل، ويُبنى على المعمارية الثنائية الأصلية الموحدة المعتمدة من المالك:
 
-- **الواجهة (`Frontend`):** `React + TypeScript + Vite + PWA` (عربي `RTL` أصلي + تبديل فوري إلى الإنجليزية `LTR`).
-- **الخادم (`Backend`):** `Node.js + TypeScript` (بنية طبقات نظيفة: `Routes/Controllers → Zod Contracts → Auth/RBAC Context → Domain Services → Drizzle Repositories`).
+- **عميل Android الأصلي:** `Kotlin + Jetpack Compose + Room v8` (وضعان منفصلان: `Standalone Local Mode` بحالة `LOCAL_COMMITTED` و`Cloud-Linked Mode` بحالة `CLOUD_POSTED` — `CON-02`, `CON-11`).
+- **منصة الويب المستقلة (`Frontend`):** `React + TypeScript + Vite + PWA` (`Online-Only` صارم، عربي `RTL` أصلي + تبديل فوري إلى الإنجليزية `LTR`).
+- **الخادم الموحّد (`Backend`):** `Node.js + TypeScript` (بنية طبقات نظيفة تخدم العميلين معاً دون أي محرك محاسبي موازٍ).
 - **العقود (`API`):** `REST (/api/v1) + Zod (إدخال وإخراج) + OpenAPI 3.1` بغلاف أوامر واستجابات واحد و`17` رمز خطأ معياري.
-- **قاعدة البيانات (`Database`):** `PostgreSQL 18 (Cloud SQL عند الاستحقاق / معزول للاختبار) + Drizzle ORM + ترحيلات SQL Forward-Only`.
-- **المصادقة (`Authentication`):** `Firebase Authentication` (مع تحقق خادمي إلزامي عبر `Firebase Admin SDK` وربطه بجدول `principals` الداخلي؛ **ممنوع `signInAnonymously`**).
-- **الاستضافة (`Hosting`):** `Google Cloud Run` *(فقط عند التحقق الحي من الاستحقاق والتكلفة المقبولة وموافقة النشر)*.
-- **الذكاء الاصطناعي (`AI`):** `Gemini API` عبر خادم Backend حصراً (`Server Gemini`) خلف `AiPrivacySanitizer` *(خاضع لحسم المالك في `CON-07`)*.
+- **قاعدة البيانات السحابية (`Database`):** `Google Cloud SQL for PostgreSQL` (هدف معماري مؤجل التفعيل والفوترة وفق `CON-06`) + `Drizzle ORM` + ترحيلات SQL `Forward-Only` (مصدر الحقيقة السحابي الوحيد؛ **Firestore محظور مالياً وفق `CON-10`**).
+- **المصادقة (`Authentication`):** `Firebase Authentication` بهوية موحدة للتطبيقين (تحقق خادمي إلزامي عبر `Firebase Admin SDK` وربط `uid` بـ `principals`؛ **ممنوع `signInAnonymously`**).
+- **الاستضافة (`Hosting`):** `Google Cloud Run` *(مؤجل حتى التحقق الحي وموافقة النشر المستقلة — `CON-06`)*.
+- **الذكاء الاصطناعي (`AI`):** `Gemini API` عبر خادم Backend حصراً (`Server Gemini` في `V1.0`) خلف `AiPrivacySanitizer` والصلاحيات، مع حظر مطلق للترحيل المالي التلقائي (`CON-07`).
 
 ### سياسة المنصة والعمل دون اتصال `[خاضع لحسم المالك: CON-02]`
 - وفق قرار المالك `Q-06 / ADR-011` (التوصية الهندسية المعتمدة افتراضياً): عميل **`React PWA` يعمل بنمط `Online-Only`** لكافة الأوامر المالية والدفترية:

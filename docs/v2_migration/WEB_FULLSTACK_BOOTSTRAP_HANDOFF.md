@@ -1,22 +1,23 @@
-# MIZAN v2.0 — دليل الإقلاع والانتقال إلى مشروع `Google AI Studio Full-Stack Web`
+# MIZAN v2.0 — دليل الإقلاع والانتقال إلى مسار `Web + Unified Backend` (`ADR-023`)
 
-- **الغرض:** خارطة تنفيذ عملية جاهزة للاستخدام المباشر فور حسم المالك لجدول التعارضات (`CON-01..CON-09`) وفتح مشروع **Google AI Studio Full-Stack Web** جديد.
-- **مبدأ الصدق التحقّقي:** لا يجوز تخطي أي بوابة من البوابات أدناه أو وسمها `VERIFIED` دون تنفيذ فعلي على الـ SHA الدقيق.
+- **الغرض:** خارطة إقلاع عملية لمشروع منصة الويب المستقلة والخادم الموحّد (`React/TS/Vite/PWA + Node.js/TS + Drizzle/PostgreSQL + Firebase Auth + Server Gemini`) بالتكامل مع عميل Android الأصلي المستقل في `gmagencyye-sys/MIZAN-ERP` وفق **`ADR-023`** وقرارات المالك المحسومة **`CON-01..CON-15`**.
+- **مبدأ الصدق التحقّقي:** لا يجوز تخطي أي بوابة من البوابات أدناه أو وسمها `VERIFIED` دون تنفيذ فعلي، كما يُحظر تفعيل خدمات سحابية مدفوعة أو فوترة دون موافقة صريحة (`CON-06`).
 
 ---
 
-## المرحلة أ — متطلبات ما قبل فتح المشروع الجديد (بوابة المالك)
+## المرحلة أ — الحزمة المرجعية المعتمدة (مكتملة الحسم: `CON-01..CON-15 OWNER DECIDED`)
 
-1. مراجعة وتوقيع المالك على الخيارات التسعة في `docs/v2_migration/OWNER_CONFLICT_DECISION_TABLE.md` (`CON-01..CON-09`).
-2. تصدير الحزمة التوثيقية التالية من هذا المشروع إلى مستودع المشروع الجديد (داخل مجلد `/docs/spec/`):
+1. كافة القرارات الـ 15 محسومة ومعتمدة في `docs/v2_migration/OWNER_CONFLICT_DECISION_TABLE.md` (`CON-01..CON-15`)، ويبقى `MIZAN-ERP` مستودعاً مستقلاً (`CON-15`).
+2. الحزمة التوثيقية المرجعية المعتمدة لفتح مسار `Web + Unified Backend`:
+   - `docs/v2_migration/ADR_023_DUAL_NATIVE_UNIFIED_ARCHITECTURE.md` *(المرجعية المعمارية العليا النشطة)*
+   - `docs/v2_migration/OWNER_CONFLICT_DECISION_TABLE.md` *(جدول القرارات المكتمل `CON-01..CON-15`)*
+   - `docs/v2_migration/MASTER_CROSSWALK_AND_FEATURE_INVENTORY.md` *(جرد `63` Room + `41` PostgreSQL + `60` وحدة + الديون التقنية `TD-01..TD-07`)*
    - `docs/unified_spec/MIZAN_MASTER_SPEC_V2_0_UNIFIED.md`
-   - `docs/v2_migration/ADR_022_SUPREME_WEB_ARCHITECTURE.md`
-   - `docs/v2_migration/OWNER_CONFLICT_DECISION_TABLE.md` *(بعد توقيع قرارات المالك)*
    - `docs/v2_migration/POSTGRES_DRIZZLE_SCHEMA_BLUEPRINT.md`
    - `docs/v2_migration/OPENAPI_REST_ZOD_CONTRACT_CATALOG.md`
    - `docs/v2_migration/GOLDEN_ACCOUNTING_VECTORS_22.json`
-   - `docs/v2_migration/KOTLIN_FREEZE_CERTIFICATE.md` (كمرجع لحدود التجميد فقط؛ لا يُنقل كود Kotlin إلى مشروع الويب)
-3. *(اختياري تماماً):* إذا رغب المالك لاحقاً بالاطلاع على شيفرات SQL الحرفية لترحيلات `0001..0039` الأصلية كمرجع إضافي، يمكن إرفاق مجلد ملفات `.sql` في المشروع الجديد، لكن المخطط الحالي كافٍ بالكامل لكتابة ترحيلات `Greenfield Native` أنظف وأكثر اتساقاً منذ `0001`.
+   - `docs/v2_migration/KOTLIN_FREEZE_CERTIFICATE.md` *(سجل بصمات الأساس `188/188` فقط — ألغي التجميد الدائم بموجب `ADR-023`)*
+3. **تنبيه إلزامي عند استخدام أرشيف `mizan-accounting-pwa` (`0001..0039`):** جرى فحص نصوص SQL الخام الـ `39` (`41` جدولاً، `0` Float، `RLS + 75 Triggers`) كمرجع معياري؛ لكن يُحظر نسخ ملفات المستودع الأقدم عشوائياً، ويجب **إزالة/حظر `src/pwa/offlineDrafts.ts` و`src/pwa/offlineSync.ts`** للالتزام بـ `CON-02` (`Online-Only` للويب).
 
 ---
 
