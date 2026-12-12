@@ -13,6 +13,7 @@ import com.example.data.local.entity.VoucherLineEntity
 import com.example.domain.money.LedgerConstraintException
 import com.example.domain.printing.ArabicBitmapRasterizer
 import com.example.domain.printing.ThermalPrinterTransport
+import com.example.domain.security.MizanPermission
 import kotlinx.coroutines.flow.Flow
 import java.time.Instant
 import java.util.UUID
@@ -54,6 +55,12 @@ class ThermalPrinterRepository(
         isDefault: Boolean,
         actorUserId: String
     ): PrinterProfileEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAnyPermission(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permissions = setOf(MizanPermission.SETTINGS_MANAGE, MizanPermission.POS_OPERATE)
+        )
         val cleanName = name.trim()
         if (cleanName.isBlank()) {
             throw LedgerConstraintException("23514", "اسم الطابعة مطلوب")
@@ -102,7 +109,7 @@ class ThermalPrinterRepository(
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 action = "save_printer_profile",
                 entityTable = "printer_profiles",
                 entityId = entity.id,
@@ -114,12 +121,18 @@ class ThermalPrinterRepository(
     }
 
     suspend fun deletePrinterProfile(companyId: String, profileId: String, actorUserId: String) = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAnyPermission(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permissions = setOf(MizanPermission.SETTINGS_MANAGE, MizanPermission.POS_OPERATE)
+        )
         v7Dao.deletePrinterProfile(companyId, profileId)
         ledgerDao.insertAuditLog(
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 action = "delete_printer_profile",
                 entityTable = "printer_profiles",
                 entityId = profileId,

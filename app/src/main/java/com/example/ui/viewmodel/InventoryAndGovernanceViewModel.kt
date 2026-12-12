@@ -188,11 +188,19 @@ class InventoryAndGovernanceViewModel(
         sessionId: String,
         lineId: String,
         countedQtyScaled: Long,
+        actorUserId: String,
         note: String = ""
     ) {
         viewModelScope.launch {
             runCatching {
-                inventoryRepo.updateStockCountLine(companyId, sessionId, lineId, countedQtyScaled, note)
+                inventoryRepo.updateStockCountLine(
+                    companyId = companyId,
+                    sessionId = sessionId,
+                    lineId = lineId,
+                    countedQtyScaled = countedQtyScaled,
+                    note = note,
+                    actorUserId = actorUserId
+                )
             }.onFailure { e ->
                 _uiState.update { it.copy(errorMessage = e.message) }
             }

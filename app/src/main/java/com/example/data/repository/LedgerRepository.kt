@@ -17,6 +17,7 @@ import com.example.domain.model.NormalBalance
 import com.example.domain.model.PostJournalEntryCommand
 import com.example.domain.money.LedgerConstraintException
 import com.example.domain.money.MoneyEngine
+import com.example.domain.security.MizanPermission
 import kotlinx.coroutines.flow.Flow
 import java.time.Instant
 import java.util.UUID
@@ -41,14 +42,31 @@ class LedgerRepository(private val db: MizanDatabase) {
 
     suspend fun postJournalEntry(command: PostJournalEntryCommand): PostedJournalResult {
         return db.withTransaction {
+            val requiredPerm = if (command.reversalOfId != null) {
+                MizanPermission.LEDGER_REVERSE
+            } else {
+                MizanPermission.LEDGER_POST
+            }
+            ActorAuthorizationGuard.requireAuthorizedActor(
+                db = db,
+                companyId = command.companyId,
+                actorUserId = command.actorUserId,
+                permission = requiredPerm
+            )
             postJournalEntryInternal(command)
         }
     }
 
     /**
-     * Core double-entry commit kernel. Must be invoked inside a Room transaction.
+     * Core double-entry commit kernel. Must be invoked inside a Room transaction by an
+     * authorized repository caller. Always verifies live active membership & tenant isolation.
      */
     internal suspend fun postJournalEntryInternal(command: PostJournalEntryCommand): PostedJournalResult {
+        val verifiedActor = ActorAuthorizationGuard.requireActiveMember(
+            db = db,
+            companyId = command.companyId,
+            actorUserId = command.actorUserId
+        )
         val desc = command.description.trim()
         if (desc.length < 3) {
             throw LedgerConstraintException("22P02", "Description must be at least 3 characters.")
@@ -84,8 +102,8 @@ class LedgerRepository(private val db: MizanDatabase) {
             }
             val account = dao.getAccountById(command.companyId, line.accountId)
                 ?: throw LedgerConstraintException("23503", "Line ${idx + 1}: account not found.")
-            if (!account.isActive) {
-                throw LedgerConstraintException("42501", "Line ${idx + 1}: account '${account.code}' is inactive.")
+            if (!account.isActive || account.isArchived) {
+                throw LedgerConstraintException("42501", "Line ${idx + 1}: account '${account.code}' is inactive or archived.")
             }
             if (!account.isPostable) {
                 throw LedgerConstraintException("23514", "Line ${idx + 1}: account '${account.code}' is a non-postable summary group account.")
@@ -159,7 +177,7 @@ class LedgerRepository(private val db: MizanDatabase) {
         // Idempotency check
         val existingByKey = dao.getJournalEntryByIdempotencyKey(command.companyId, idemKey)
         if (existingByKey != null) {
-            if (existingByKey.requestHash == requestHash) {
+            if (existingByKey.requestHash.isNotBlank() && existingByKey.requestHash == requestHash) {
                 val existingPostings = dao.getPostingsForEntry(command.companyId, existingByKey.id)
                 return PostedJournalResult(existingByKey, existingPostings, replayed = true)
             }
@@ -259,7 +277,7 @@ class LedgerRepository(private val db: MizanDatabase) {
             requestHash = requestHash,
             postedTxid = nextTxid,
             reversalOfId = command.reversalOfId,
-            createdBy = command.actorUserId,
+            createdBy = verifiedActor.id,
             createdAt = nowIso
         )
 
@@ -284,7 +302,7 @@ class LedgerRepository(private val db: MizanDatabase) {
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = command.companyId,
-                actorUserId = command.actorUserId,
+                actorUserId = verifiedActor.id,
                 action = if (command.reversalOfId != null) "reverse_journal" else "post_journal",
                 entityTable = "journal_entries",
                 entityId = entryId,
@@ -303,8 +321,14 @@ class LedgerRepository(private val db: MizanDatabase) {
         reversalDate: String,
         reason: String? = null,
         idempotencyKey: String = "rev-$originalEntryId-${UUID.randomUUID().toString().take(8)}",
-        actorUserId: String = "usr-owner"
+        actorUserId: String
     ): PostedJournalResult = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.LEDGER_REVERSE
+        )
         val original = dao.getJournalEntryById(companyId, originalEntryId)
             ?: throw LedgerConstraintException("23503", "Original journal entry not found.")
         val originalPostings = dao.getPostingsForEntry(companyId, original.id)
@@ -319,7 +343,7 @@ class LedgerRepository(private val db: MizanDatabase) {
                 description = desc,
                 idempotencyKey = idempotencyKey,
                 reversalOfId = original.id,
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 lines = originalPostings.map { p ->
                     com.example.domain.model.PostingDraftLine(
                         accountId = p.accountId,
@@ -342,8 +366,15 @@ class LedgerRepository(private val db: MizanDatabase) {
         normalBalance: NormalBalance,
         currencyCode: String,
         parentAccountId: String? = null,
-        isPostable: Boolean = true
+        isPostable: Boolean = true,
+        actorUserId: String
     ): LedgerAccountEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.LEDGER_POST
+        )
         val cleanCode = code.trim()
         val cleanAr = nameAr.trim()
         val cleanEn = nameEn.trim().ifEmpty { cleanAr }
@@ -382,7 +413,7 @@ class LedgerRepository(private val db: MizanDatabase) {
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = "usr-owner",
+                actorUserId = verifiedActor.id,
                 action = "create_account",
                 entityTable = "ledger_accounts",
                 entityId = entity.id,
@@ -393,7 +424,17 @@ class LedgerRepository(private val db: MizanDatabase) {
         entity
     }
 
-    suspend fun toggleAccountActive(companyId: String, accountId: String): LedgerAccountEntity = db.withTransaction {
+    suspend fun toggleAccountActive(
+        companyId: String,
+        accountId: String,
+        actorUserId: String
+    ): LedgerAccountEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.LEDGER_POST
+        )
         val existing = dao.getAccountById(companyId, accountId)
             ?: throw LedgerConstraintException("23503", "Account not found.")
         val updated = existing.copy(isActive = !existing.isActive)
@@ -402,7 +443,7 @@ class LedgerRepository(private val db: MizanDatabase) {
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = "usr-owner",
+                actorUserId = verifiedActor.id,
                 action = "update_account",
                 entityTable = "ledger_accounts",
                 entityId = updated.id,
@@ -420,8 +461,15 @@ class LedgerRepository(private val db: MizanDatabase) {
         nameEn: String,
         symbol: String,
         minorUnitScale: Int,
-        displayScale: Int
+        displayScale: Int,
+        actorUserId: String
     ): CurrencyEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAnyPermission(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permissions = setOf(MizanPermission.SETTINGS_MANAGE, MizanPermission.LEDGER_POST)
+        )
         val normalizedCode = code.trim().uppercase()
         if (!Regex("^[A-Z]{3}$").matches(normalizedCode)) {
             throw LedgerConstraintException("22P02", "Currency code must be 3 uppercase letters (e.g., EUR, AED).")
@@ -451,7 +499,7 @@ class LedgerRepository(private val db: MizanDatabase) {
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = "usr-owner",
+                actorUserId = verifiedActor.id,
                 action = "create_currency",
                 entityTable = "currencies",
                 entityId = normalizedCode,
@@ -465,8 +513,15 @@ class LedgerRepository(private val db: MizanDatabase) {
     suspend fun updateCurrencyDisplayScale(
         companyId: String,
         currencyCode: String,
-        newDisplayScale: Int
+        newDisplayScale: Int,
+        actorUserId: String
     ): CurrencyEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAnyPermission(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permissions = setOf(MizanPermission.SETTINGS_MANAGE, MizanPermission.LEDGER_POST)
+        )
         val current = dao.getCurrency(companyId, currencyCode)
             ?: throw LedgerConstraintException("23503", "Currency not found.")
         if (newDisplayScale !in 0..current.minorUnitScale) {
@@ -477,6 +532,18 @@ class LedgerRepository(private val db: MizanDatabase) {
         }
         val updated = current.copy(displayScale = newDisplayScale)
         dao.updateCurrency(updated)
+        dao.insertAuditLog(
+            AuditLogEntity(
+                id = "aud-${UUID.randomUUID()}",
+                companyId = companyId,
+                actorUserId = verifiedActor.id,
+                action = "update_currency_display_scale",
+                entityTable = "currencies",
+                entityId = updated.code,
+                summary = "${updated.code}: displayScale=$newDisplayScale",
+                createdAt = Instant.now().toString()
+            )
+        )
         updated
     }
 
@@ -486,8 +553,15 @@ class LedgerRepository(private val db: MizanDatabase) {
         toCurrency: String,
         effectiveDate: String,
         rawRate: String,
-        source: String = "manual"
+        source: String = "manual",
+        actorUserId: String
     ): ExchangeRateEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAnyPermission(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permissions = setOf(MizanPermission.LEDGER_POST, MizanPermission.LEDGER_FX_REVALUE, MizanPermission.SETTINGS_MANAGE)
+        )
         if (fromCurrency == toCurrency) {
             throw LedgerConstraintException("23514", "Source and target currencies must differ.")
         }
@@ -511,7 +585,7 @@ class LedgerRepository(private val db: MizanDatabase) {
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = "usr-owner",
+                actorUserId = verifiedActor.id,
                 action = "exchange_rate_revision",
                 entityTable = "exchange_rates",
                 entityId = entity.id,
@@ -525,8 +599,20 @@ class LedgerRepository(private val db: MizanDatabase) {
     suspend fun updateFiscalPeriodStatus(
         companyId: String,
         periodId: String,
-        targetStatus: FiscalPeriodStatus
+        targetStatus: FiscalPeriodStatus,
+        actorUserId: String
     ): FiscalPeriodEntity = db.withTransaction {
+        val requiredPerm = if (targetStatus == FiscalPeriodStatus.OPEN) {
+            MizanPermission.LEDGER_REOPEN_PERIOD
+        } else {
+            MizanPermission.LEDGER_CLOSE_PERIOD
+        }
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = requiredPerm
+        )
         val existing = dao.getFiscalPeriod(companyId, periodId)
             ?: throw LedgerConstraintException("23503", "Fiscal period not found.")
         if (existing.status == FiscalPeriodStatus.LOCKED.dbValue) {
@@ -541,8 +627,8 @@ class LedgerRepository(private val db: MizanDatabase) {
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = "usr-owner",
-                action = "close_period",
+                actorUserId = verifiedActor.id,
+                action = if (targetStatus == FiscalPeriodStatus.OPEN) "reopen_period" else "close_period",
                 entityTable = "fiscal_periods",
                 entityId = updated.id,
                 summary = "${updated.code} -> ${targetStatus.dbValue}",
@@ -558,8 +644,15 @@ class LedgerRepository(private val db: MizanDatabase) {
         nameAr: String,
         nameEn: String,
         startDate: String,
-        endDate: String
+        endDate: String,
+        actorUserId: String
     ): FiscalPeriodEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAnyPermission(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permissions = setOf(MizanPermission.SETTINGS_MANAGE, MizanPermission.LEDGER_CLOSE_PERIOD)
+        )
         if (startDate > endDate) {
             throw LedgerConstraintException("23514", "Start date must be on or before end date.")
         }
@@ -580,6 +673,18 @@ class LedgerRepository(private val db: MizanDatabase) {
             closedAt = null
         )
         dao.insertFiscalPeriod(period)
+        dao.insertAuditLog(
+            AuditLogEntity(
+                id = "aud-${UUID.randomUUID()}",
+                companyId = companyId,
+                actorUserId = verifiedActor.id,
+                action = "create_fiscal_period",
+                entityTable = "fiscal_periods",
+                entityId = period.id,
+                summary = "${period.code} ($startDate..$endDate)",
+                createdAt = Instant.now().toString()
+            )
+        )
         period
     }
 }

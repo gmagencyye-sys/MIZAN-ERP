@@ -137,7 +137,7 @@ class InvoiceEditorViewModel(
     fun deleteDraft(companyId: String, draftId: String, actorUserId: String, onDone: () -> Unit = {}) {
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, errorMessage = null) }
-            runCatching { commercialRepository.deleteInvoiceDraft(companyId, draftId) }
+            runCatching { commercialRepository.deleteInvoiceDraft(companyId, draftId, actorUserId) }
                 .onSuccess {
                     _uiState.update { it.copy(isBusy = false, statusMessage = "تم حذف المسودة") }
                     onDone()

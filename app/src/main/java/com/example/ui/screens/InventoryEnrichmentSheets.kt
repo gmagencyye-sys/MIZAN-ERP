@@ -453,7 +453,7 @@ fun StockCountWorkflowSheet(
                                         OutlinedButton(
                                             onClick = {
                                                 val parsed = runCatching { MoneyEngine.parseMajorToMinor(countInput, 2) }.getOrDefault(ln.systemQtyScaled)
-                                                govViewModel.updateStockCountLine(state.activeCompanyId, sess.id, ln.id, parsed)
+                                                govViewModel.updateStockCountLine(state.activeCompanyId, sess.id, ln.id, parsed, state.activeActorId)
                                             }
                                         ) { Text(strings.pick("تحديث", "Set")) }
                                     }

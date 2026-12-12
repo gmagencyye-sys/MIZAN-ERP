@@ -9,19 +9,142 @@ package com.example.domain.money
  */
 object OperationRequestHashGuard {
 
+    fun requireValidIdempotencyKey(operationName: String, idempotencyKey: String): String {
+        val clean = idempotencyKey.trim()
+        if (clean.length < 4) {
+            throw LedgerConstraintException(
+                code = "22P02",
+                message = "Idempotency key is required (min 4 chars) for $operationName."
+            )
+        }
+        return clean
+    }
+
+    fun requireValidHash(operationName: String, hash: String): String {
+        val clean = hash.trim()
+        if (clean.isEmpty()) {
+            throw LedgerConstraintException(
+                code = "22P02",
+                message = "Canonical requestHash cannot be blank for $operationName."
+            )
+        }
+        return clean
+    }
+
     fun verifyNoConflict(
         operationName: String,
         idempotencyKey: String,
         existingHash: String?,
         incomingHash: String
     ) {
-        if (!existingHash.isNullOrBlank() && existingHash != incomingHash) {
+        val validIncoming = requireValidHash(operationName, incomingHash)
+        if (existingHash.isNullOrBlank() || existingHash != validIncoming) {
             throw LedgerConstraintException(
                 code = "IDEMPOTENCY_CONFLICT",
-                message = "تعارض مفتاح عدم التكرار ($operationName): المفتاح '$idempotencyKey' مستخدم مسبقاً ببيانات مختلفة"
+                message = "تعارض مفتاح عدم التكرار ($operationName): المفتاح '$idempotencyKey' مستخدم مسبقاً ببيانات مختلفة أو بصمة مفقودة"
             )
         }
     }
+
+    fun hashStockAdjustment(
+        companyId: String,
+        itemId: String,
+        warehouseId: String,
+        fiscalPeriodId: String,
+        adjustmentDate: String,
+        qtyDeltaScaled: Long,
+        unitCostMinor: Long,
+        offsetAccountId: String,
+        reason: String
+    ): String = MoneyEngine.computeCanonicalCommercialHash(
+        documentKind = "STOCK_ADJUSTMENT",
+        companyId = companyId,
+        headerFields = listOf(
+            itemId.trim(),
+            warehouseId.trim(),
+            fiscalPeriodId.trim(),
+            adjustmentDate.trim(),
+            qtyDeltaScaled.toString(),
+            unitCostMinor.toString(),
+            offsetAccountId.trim(),
+            reason.trim()
+        ),
+        lineTokens = emptyList()
+    )
+
+    fun hashInventoryTransfer(
+        companyId: String,
+        itemId: String,
+        fromWarehouseId: String,
+        toWarehouseId: String,
+        transferDate: String,
+        qtyScaled: Long
+    ): String = MoneyEngine.computeCanonicalCommercialHash(
+        documentKind = "INVENTORY_TRANSFER",
+        companyId = companyId,
+        headerFields = listOf(
+            itemId.trim(),
+            fromWarehouseId.trim(),
+            toWarehouseId.trim(),
+            transferDate.trim(),
+            qtyScaled.toString()
+        ),
+        lineTokens = emptyList()
+    )
+
+    fun hashFixedAssetRegistration(
+        companyId: String,
+        assetCode: String,
+        nameAr: String,
+        acquisitionDate: String,
+        currencyCode: String,
+        acquisitionCostMinor: Long,
+        salvageValueMinor: Long,
+        usefulLifeMonths: Int,
+        depreciationMethod: String,
+        assetAccountId: String,
+        accumDeprAccountId: String,
+        deprExpenseAccountId: String,
+        paymentAccountId: String,
+        fiscalPeriodId: String
+    ): String = MoneyEngine.computeCanonicalCommercialHash(
+        documentKind = "FIXED_ASSET_REGISTER",
+        companyId = companyId,
+        headerFields = listOf(
+            assetCode.trim().uppercase(),
+            nameAr.trim(),
+            acquisitionDate.trim(),
+            currencyCode.trim().uppercase(),
+            acquisitionCostMinor.toString(),
+            salvageValueMinor.toString(),
+            usefulLifeMonths.toString(),
+            depreciationMethod.trim().lowercase(),
+            assetAccountId.trim(),
+            accumDeprAccountId.trim(),
+            deprExpenseAccountId.trim(),
+            paymentAccountId.trim(),
+            fiscalPeriodId.trim()
+        ),
+        lineTokens = emptyList()
+    )
+
+    fun hashMonthlyDepreciation(
+        companyId: String,
+        assetId: String,
+        periodMonth: String,
+        entryDate: String,
+        fiscalPeriodId: String
+    ): String = MoneyEngine.computeCanonicalCommercialHash(
+        documentKind = "MONTHLY_DEPRECIATION",
+        companyId = companyId,
+        headerFields = listOf(
+            assetId.trim(),
+            periodMonth.trim(),
+            entryDate.trim(),
+            fiscalPeriodId.trim()
+        ),
+        lineTokens = emptyList()
+    )
 
     fun hashRentalAssetCreation(
         companyId: String,

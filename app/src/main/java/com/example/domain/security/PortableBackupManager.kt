@@ -10,9 +10,11 @@ import com.example.data.local.entity.BackupRecordEntity
 import com.example.data.local.entity.LocalLicenseStateEntity
 import com.example.data.prefs.AppLaunchMode
 import com.example.data.prefs.MizanPreferences
+import com.example.data.repository.ActorAuthorizationGuard
 import com.example.domain.money.LedgerConstraintException
 import com.example.domain.money.MoneyEngine
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -275,12 +277,13 @@ object PortableBackupManager {
         targetLabel: String, // "device" or "google_drive"
         actorUserId: String
     ): PortableExportResult = withContext(Dispatchers.IO) {
-        val (encryptedBytes, shaHex, fileName, activeCompanyId, totalEntries) = prepareFullEncryptedArchive(
+        val (encryptedBytes, shaHex, fileName, activeCompanyId, totalEntries, verifiedActorId) = prepareFullEncryptedArchive(
             context = context,
             db = db,
             preferences = preferences,
             passphrase = passphrase,
-            targetLabel = targetLabel
+            targetLabel = targetLabel,
+            actorUserId = actorUserId
         )
 
         context.contentResolver.openOutputStream(targetUri)?.use { out ->
@@ -288,7 +291,7 @@ object PortableBackupManager {
             out.flush()
         } ?: throw LedgerConstraintException("500_IO", "تعذّر الكتابة إلى الموقع المختار")
 
-        recordBackupCompletion(db, preferences, activeCompanyId, fileName, shaHex, totalEntries, targetLabel, actorUserId)
+        recordBackupCompletion(db, preferences, activeCompanyId, fileName, shaHex, totalEntries, targetLabel, verifiedActorId)
         PortableExportResult(
             fileName = fileName,
             checksumSha256 = shaHex,
@@ -309,18 +312,19 @@ object PortableBackupManager {
         targetLabel: String,
         actorUserId: String
     ): PortableExportResult = withContext(Dispatchers.IO) {
-        val (encryptedBytes, shaHex, fileName, activeCompanyId, totalEntries) = prepareFullEncryptedArchive(
+        val (encryptedBytes, shaHex, fileName, activeCompanyId, totalEntries, verifiedActorId) = prepareFullEncryptedArchive(
             context = context,
             db = db,
             preferences = preferences,
             passphrase = passphrase,
-            targetLabel = targetLabel
+            targetLabel = targetLabel,
+            actorUserId = actorUserId
         )
         val dir = File(context.cacheDir, "backups").apply { mkdirs() }
         val file = File(dir, fileName)
         file.writeBytes(encryptedBytes)
 
-        recordBackupCompletion(db, preferences, activeCompanyId, fileName, shaHex, totalEntries, targetLabel, actorUserId)
+        recordBackupCompletion(db, preferences, activeCompanyId, fileName, shaHex, totalEntries, targetLabel, verifiedActorId)
 
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
@@ -342,7 +346,8 @@ object PortableBackupManager {
         val shaHex: String,
         val fileName: String,
         val activeCompanyId: String,
-        val totalEntries: Int
+        val totalEntries: Int,
+        val verifiedActorId: String
     )
 
     private suspend fun prepareFullEncryptedArchive(
@@ -350,11 +355,27 @@ object PortableBackupManager {
         db: MizanDatabase,
         preferences: MizanPreferences,
         passphrase: String,
-        targetLabel: String
+        targetLabel: String,
+        actorUserId: String
     ): PreparedArchive {
         val companies = db.ledgerDao().getActiveCompanies()
-        val activeCompany = companies.firstOrNull()
+        val preferredCompanyId = runCatching { preferences.preferencesFlow.first().activeCompanyId }.getOrNull()
+        val activeCompany = companies.firstOrNull { it.id == preferredCompanyId } ?: companies.firstOrNull()
         val activeCompanyId = activeCompany?.id.orEmpty()
+        val verifiedActorId = if (activeCompanyId.isNotBlank()) {
+            ActorAuthorizationGuard.requireAuthorizedActor(
+                db = db,
+                companyId = activeCompanyId,
+                actorUserId = actorUserId,
+                permission = MizanPermission.BACKUP_EXPORT
+            ).id
+        } else {
+            val cleanActor = actorUserId.trim()
+            if (cleanActor.isBlank()) {
+                throw LedgerConstraintException("401_UNAUTHENTICATED", "An explicit authenticated actorUserId is required to export backups.")
+            }
+            cleanActor
+        }
         var totalEntries = 0
         var globallyBalanced = true
         for (c in companies) {
@@ -421,7 +442,7 @@ object PortableBackupManager {
 
         val dateStamp = Instant.now().toString().take(10)
         val fileName = "MizanERP_Backup_${dateStamp}_${System.currentTimeMillis() % 10000}.mizanbak"
-        return PreparedArchive(encryptedBytes, shaHex, fileName, activeCompanyId, totalEntries)
+        return PreparedArchive(encryptedBytes, shaHex, fileName, activeCompanyId, totalEntries, verifiedActorId)
     }
 
     private suspend fun recordBackupCompletion(
@@ -434,6 +455,10 @@ object PortableBackupManager {
         targetLabel: String,
         actorUserId: String
     ) {
+        val cleanActorId = actorUserId.trim()
+        if (cleanActorId.isBlank()) {
+            throw LedgerConstraintException("401_UNAUTHENTICATED", "Cannot record backup completion without an authenticated actor.")
+        }
         val nowIso = Instant.now().toString()
         preferences.markBackupCompletedNow(targetLabel)
         db.growthDao().getLocalAccount()?.let { acc ->
@@ -448,7 +473,7 @@ object PortableBackupManager {
                     companyId = activeCompanyId,
                     fileName = fileName,
                     action = "export_v3_$targetLabel",
-                    createdBy = actorUserId.ifBlank { "owner" },
+                    createdBy = cleanActorId,
                     recordCount = totalEntries,
                     checksumSha256 = shaHex,
                     isBalancedSnapshot = true,

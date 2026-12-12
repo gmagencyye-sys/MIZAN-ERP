@@ -78,6 +78,7 @@ import com.example.domain.model.PosCheckoutCommand
 import com.example.domain.model.PostInvoiceCommand
 import com.example.domain.model.PostJournalEntryCommand
 import com.example.domain.model.PostVoucherCommand
+import com.example.domain.model.PostingMapKeys
 import com.example.domain.model.SaveJournalDraftCommand
 import com.example.domain.model.SubledgerReconciliationItem
 import com.example.domain.model.TrialBalanceRow
@@ -191,7 +192,7 @@ data class MizanUiState(
     val subledgerReconciliation: List<SubledgerReconciliationItem> = emptyList()
 ) {
     val activeCompanyId: String get() = activeCompany?.id ?: ""
-    val activeActorId: String get() = activeUser?.id ?: AppPreferencesState.DEFAULT_OWNER_USER_ID
+    val activeActorId: String get() = activeUser?.id.orEmpty()
     val baseCurrency: CurrencyEntity? get() = core.currencies.firstOrNull { it.isBase }
     val allCurrenciesBalanced: Boolean get() = currencyEquilibrium.all { it.isBalanced }
     val pendingApprovalsCount: Int get() = enterprise.approvalRequests.count { it.status == "pending" }
@@ -432,9 +433,11 @@ class MizanErpViewModel(
         combine(sqlReportsFlow, _subledgerRecon) { r, rec -> r to rec }
     ) { (prefs, companies), core, commercial, enterprise, (sqlReports, subledgerRecon) ->
         val activeCompany = companies.firstOrNull { it.id == prefs.activeCompanyId } ?: companies.firstOrNull()
-        val activeUser = enterprise.localUsers.firstOrNull { it.id == prefs.activeUserId && it.isActive }
-            ?: enterprise.localUsers.firstOrNull { it.role == MizanRole.OWNER.dbValue && it.isActive }
-            ?: enterprise.localUsers.firstOrNull { it.isActive }
+        val activeUser = if (prefs.activeUserId.isNotBlank()) {
+            enterprise.localUsers.firstOrNull { it.id == prefs.activeUserId && it.isActive }
+        } else {
+            null
+        }
 
         val trialBalance = sqlReports.trialBalance
         val equilibrium = sqlReports.currencyEquilibrium
@@ -481,7 +484,18 @@ class MizanErpViewModel(
     fun selectActiveBranch(branchId: String?) = viewModelScope.launch { preferences.setActiveBranch(branchId) }
 
     fun switchCompany(companyId: String) = viewModelScope.launch {
+        val currentActor = uiState.value.activeUser
+        val currentIsActiveOwner = currentActor != null &&
+            currentActor.isActive &&
+            currentActor.role.equals(MizanRole.OWNER.dbValue, ignoreCase = true)
         preferences.setActiveCompany(companyId)
+        val targetUsers = database.enterpriseDao().getLocalUsers(companyId).filter { it.isActive }
+        val targetActor = when {
+            currentActor != null && targetUsers.any { it.id == currentActor.id } -> currentActor.id
+            currentIsActiveOwner -> targetUsers.firstOrNull { it.role.equals(MizanRole.OWNER.dbValue, ignoreCase = true) }?.id.orEmpty()
+            else -> ""
+        }
+        preferences.setActiveUser(targetActor)
         val company = database.ledgerDao().getCompanyById(companyId)
         if (company != null) {
             if (company.isDemo) {
@@ -502,23 +516,37 @@ class MizanErpViewModel(
             requiredPermission = MizanPermission.SETTINGS_MANAGE
         ) {
             val current = uiState.value.activeCompany ?: return@runAction
-            database.ledgerDao().updateCompany(
-                current.copy(
-                    businessSize = sizeProfile.dbValue,
-                    enabledModulesCsv = enabledModulesCsv
-                )
+            provisioningRepository.updateCompanyModules(
+                companyId = current.id,
+                businessSize = sizeProfile,
+                enabledModulesCsv = enabledModulesCsv,
+                actorUserId = uiState.value.activeActorId
             )
             preferences.setMerchantSimpleMode(sizeProfile.defaultSimpleMode)
         }
     }
 
     fun archiveDemoCompanyWithPin(companyId: String, pin: String, onSuccess: () -> Unit = {}) {
-        runAction("تمت أرشفة وإخفاء المنشأة التجريبية بأمان", "Demo company archived safely", onSuccess) {
-            provisioningRepository.archiveDemoCompanyWithPin(companyId, pin)
+        runAction("تمت أرشفة وإخفاء المنشأة التجريبية بأمان", "Demo company archived safely", onSuccess, MizanPermission.SETTINGS_MANAGE) {
+            val wasActiveOwner = uiState.value.activeUser?.let {
+                it.isActive && it.role.equals(MizanRole.OWNER.dbValue, ignoreCase = true)
+            } == true
+            provisioningRepository.archiveDemoCompanyWithPin(
+                companyId = companyId,
+                pin = pin,
+                actorUserId = uiState.value.activeActorId
+            ).getOrThrow()
             val remaining = database.ledgerDao().getActiveCompanies()
             val next = remaining.firstOrNull()
             if (next != null) {
                 preferences.setActiveCompany(next.id)
+                val nextUsers = database.enterpriseDao().getLocalUsers(next.id).filter { it.isActive }
+                val nextActor = if (wasActiveOwner) {
+                    nextUsers.firstOrNull { it.role.equals(MizanRole.OWNER.dbValue, ignoreCase = true) }?.id.orEmpty()
+                } else {
+                    ""
+                }
+                preferences.setActiveUser(nextActor)
                 preferences.setLaunchMode(
                     when {
                         next.isDemo -> AppLaunchMode.DEMO
@@ -528,6 +556,7 @@ class MizanErpViewModel(
                 )
             } else {
                 preferences.setActiveCompany("")
+                preferences.setActiveUser("")
                 preferences.setLaunchMode(AppLaunchMode.UNCONFIGURED)
             }
         }
@@ -543,7 +572,8 @@ class MizanErpViewModel(
                 nameEn = nameAr,
                 city = city,
                 phone = phone,
-                managerName = manager
+                managerName = manager,
+                actorUserId = uiState.value.activeActorId
             )
         }
     }
@@ -576,7 +606,8 @@ class MizanErpViewModel(
                 qtyScaled = qtyScaled,
                 unitPriceMinor = unitPriceMinor,
                 taxRateBps = taxRateBps,
-                firstRunDate = firstRunDate
+                firstRunDate = firstRunDate,
+                actorUserId = uiState.value.activeActorId
             )
         }
     }
@@ -596,7 +627,7 @@ class MizanErpViewModel(
 
     fun toggleRecurringTemplate(template: RecurringInvoiceTemplateEntity) {
         runAction("تم تحديث حالة الجدولة الدورية", "Recurring schedule updated", requiredPermission = MizanPermission.COMMERCIAL_INVOICE) {
-            branchAndRecurringRepository.toggleRecurringActive(template)
+            branchAndRecurringRepository.toggleRecurringActive(template, uiState.value.activeActorId)
         }
     }
 
@@ -618,7 +649,8 @@ class MizanErpViewModel(
                 currencyCode = currencyCode,
                 totalAmountMinor = totalAmountMinor,
                 installmentCount = installmentsCount,
-                startDateIso = firstDueDate
+                startDateIso = firstDueDate,
+                actorUserId = uiState.value.activeActorId
             )
         }
     }
@@ -627,8 +659,13 @@ class MizanErpViewModel(
         runAction("تم تحصيل القسط وترحيل سند القبض المحاسبي", "Installment collected & voucher posted", requiredPermission = MizanPermission.TREASURY_VOUCHER) {
             val plan = uiState.value.growth.installmentPlans.firstOrNull { it.id == item.planId }
                 ?: error("تعذّر العثور على خطة الأقساط المرتبطة")
-            val arAccountId = uiState.value.core.accounts.firstOrNull { it.code == "1120" || it.accountType == "asset" }?.id
-                ?: error("يرجى التأكد من وجود حساب الذمم المدينة في دليل الحسابات")
+            val party = uiState.value.commercial.parties.firstOrNull { it.id == plan.partyId }
+            val arAccountId = party?.ledgerAccountId?.takeIf { it.isNotBlank() }
+                ?: advancedAccountingRepository.resolveMappedAccountId(
+                    companyId = uiState.value.activeCompanyId,
+                    mapKey = PostingMapKeys.AR_CONTROL,
+                    expectedCurrencyCode = plan.currencyCode
+                )
             branchAndRecurringRepository.collectInstallment(
                 plan = plan,
                 item = item,
@@ -773,7 +810,7 @@ class MizanErpViewModel(
             "Journal draft deleted",
             requiredPermission = MizanPermission.LEDGER_DRAFT
         ) {
-            advancedAccountingRepository.deleteJournalDraft(uiState.value.activeCompanyId, draftId)
+            advancedAccountingRepository.deleteJournalDraft(uiState.value.activeCompanyId, draftId, uiState.value.activeActorId)
         }
     }
 
@@ -858,14 +895,21 @@ class MizanErpViewModel(
     ) {
         runAction("تمت إضافة الحساب المحاسبي", "Account added to chart of accounts", onSuccess, MizanPermission.SETTINGS_MANAGE) {
             ledgerRepository.createAccount(
-                uiState.value.activeCompanyId, code, nameAr, nameEn, type, normalBalance, currencyCode
+                companyId = uiState.value.activeCompanyId,
+                code = code,
+                nameAr = nameAr,
+                nameEn = nameEn,
+                accountType = type,
+                normalBalance = normalBalance,
+                currencyCode = currencyCode,
+                actorUserId = uiState.value.activeActorId
             )
         }
     }
 
     fun toggleAccountActive(accountId: String) {
         runAction("تم تحديث حالة الحساب", "Account status updated", requiredPermission = MizanPermission.SETTINGS_MANAGE) {
-            ledgerRepository.toggleAccountActive(uiState.value.activeCompanyId, accountId)
+            ledgerRepository.toggleAccountActive(uiState.value.activeCompanyId, accountId, uiState.value.activeActorId)
         }
     }
 
@@ -880,28 +924,33 @@ class MizanErpViewModel(
     ) {
         runAction("تمت إضافة العملة بنجاح", "Currency created", onSuccess, MizanPermission.SETTINGS_MANAGE) {
             ledgerRepository.createCurrency(
-                uiState.value.activeCompanyId, code, nameAr, nameEn, symbol, minorScale, displayScale
+                uiState.value.activeCompanyId, code, nameAr, nameEn, symbol, minorScale, displayScale, actorUserId = uiState.value.activeActorId
             )
         }
     }
 
     fun updateCurrencyDisplayScale(code: String, newScale: Int) {
         runAction("تم تحديث دقة العرض للعملة", "Currency display scale updated", requiredPermission = MizanPermission.SETTINGS_MANAGE) {
-            ledgerRepository.updateCurrencyDisplayScale(uiState.value.activeCompanyId, code, newScale)
+            ledgerRepository.updateCurrencyDisplayScale(uiState.value.activeCompanyId, code, newScale, uiState.value.activeActorId)
         }
     }
 
     fun addExchangeRate(fromCurrency: String, toCurrency: String, effectiveDate: String, rate: String, onSuccess: () -> Unit = {}) {
         runAction("تم تثبيت مراجعة سعر الصرف الجديدة", "Exchange rate revision recorded", onSuccess, MizanPermission.SETTINGS_MANAGE) {
             ledgerRepository.addExchangeRateRevision(
-                uiState.value.activeCompanyId, fromCurrency, toCurrency, effectiveDate, rate
+                companyId = uiState.value.activeCompanyId,
+                fromCurrency = fromCurrency,
+                toCurrency = toCurrency,
+                effectiveDate = effectiveDate,
+                rawRate = rate,
+                actorUserId = uiState.value.activeActorId
             )
         }
     }
 
     fun updateFiscalPeriodStatus(periodId: String, status: FiscalPeriodStatus) {
         runAction("تم تحديث حالة الفترة المالية", "Fiscal period status updated", requiredPermission = MizanPermission.LEDGER_CLOSE_PERIOD) {
-            ledgerRepository.updateFiscalPeriodStatus(uiState.value.activeCompanyId, periodId, status)
+            ledgerRepository.updateFiscalPeriodStatus(uiState.value.activeCompanyId, periodId, status, uiState.value.activeActorId)
         }
     }
 
@@ -1002,7 +1051,9 @@ class MizanErpViewModel(
 
     fun saveUnitOfMeasure(code: String, nameAr: String, nameEn: String, baseCode: String, num: Long, den: Long, onSuccess: () -> Unit = {}) {
         runAction("تم حفظ وحدة القياس بنجاح", "Unit of Measure saved", onSuccess, MizanPermission.INVENTORY_MANAGE) {
-            posAndTradeRepository.saveUnitOfMeasure(uiState.value.activeCompanyId, code, nameAr, nameEn, baseCode, num, den)
+            posAndTradeRepository.saveUnitOfMeasure(
+                uiState.value.activeCompanyId, code, nameAr, nameEn, baseCode, num, den, uiState.value.activeActorId
+            )
         }
     }
 
@@ -1031,7 +1082,8 @@ class MizanErpViewModel(
                 address = "",
                 currencyCode = currencyCode,
                 creditLimitMinor = creditLimitMinor,
-                ledgerAccountId = ledgerAccountId
+                ledgerAccountId = ledgerAccountId,
+                actorUserId = uiState.value.activeActorId
             )
         }
     }
@@ -1068,7 +1120,8 @@ class MizanErpViewModel(
                 reorderLevelScaled = reorderLevelScaled,
                 inventoryAccountId = inventoryAccountId,
                 cogsAccountId = cogsAccountId,
-                revenueAccountId = revenueAccountId
+                revenueAccountId = revenueAccountId,
+                actorUserId = uiState.value.activeActorId
             )
         }
     }
@@ -1086,7 +1139,16 @@ class MizanErpViewModel(
     ) {
         runAction("تم تنفيذ تسوية المخزون وترحيل القيد", "Stock adjustment posted", onSuccess, MizanPermission.INVENTORY_MANAGE) {
             commercialRepository.postStockAdjustment(
-                uiState.value.activeCompanyId, itemId, warehouseId, fiscalPeriodId, date, qtyDeltaScaled, unitCostMinor, offsetAccountId, reason
+                companyId = uiState.value.activeCompanyId,
+                itemId = itemId,
+                warehouseId = warehouseId,
+                fiscalPeriodId = fiscalPeriodId,
+                adjustmentDate = date,
+                qtyDeltaScaled = qtyDeltaScaled,
+                unitCostMinor = unitCostMinor,
+                offsetAccountId = offsetAccountId,
+                reason = reason,
+                actorUserId = uiState.value.activeActorId
             )
         }
     }
@@ -1101,7 +1163,13 @@ class MizanErpViewModel(
     ) {
         runAction("تم تحويل المخزون بين المستودعين", "Stock transfer completed", onSuccess, MizanPermission.INVENTORY_MANAGE) {
             commercialRepository.transferInventory(
-                uiState.value.activeCompanyId, itemId, fromWarehouseId, toWarehouseId, date, qtyScaled
+                companyId = uiState.value.activeCompanyId,
+                itemId = itemId,
+                fromWarehouseId = fromWarehouseId,
+                toWarehouseId = toWarehouseId,
+                transferDate = date,
+                qtyScaled = qtyScaled,
+                actorUserId = uiState.value.activeActorId
             )
         }
     }
@@ -1116,7 +1184,11 @@ class MizanErpViewModel(
     fun reconcileBank(treasuryAccountId: String, statementDate: String, statementBalanceMinor: Long, onSuccess: () -> Unit = {}) {
         runAction("تم حفظ التسوية البنكية بنجاح", "Bank reconciliation recorded", onSuccess, MizanPermission.TREASURY_VOUCHER) {
             commercialRepository.recordBankReconciliation(
-                uiState.value.activeCompanyId, treasuryAccountId, statementDate, statementBalanceMinor
+                companyId = uiState.value.activeCompanyId,
+                treasuryAccountId = treasuryAccountId,
+                statementDate = statementDate,
+                statementBalanceMinor = statementBalanceMinor,
+                actorUserId = uiState.value.activeActorId
             )
         }
     }
@@ -1156,7 +1228,8 @@ class MizanErpViewModel(
                 accumDeprAccountId = accumDeprAccountId,
                 deprExpenseAccountId = deprExpenseAccountId,
                 paymentAccountId = paymentAccountId,
-                fiscalPeriodId = fiscalPeriodId
+                fiscalPeriodId = fiscalPeriodId,
+                actorUserId = uiState.value.activeActorId
             )
         }
     }
@@ -1164,7 +1237,12 @@ class MizanErpViewModel(
     fun runMonthlyDepreciation(assetId: String, periodMonth: String, entryDate: String, fiscalPeriodId: String) {
         runAction("تم احتساب وترحيل قسط الإهلاك الشهري", "Monthly depreciation posted", requiredPermission = MizanPermission.ASSETS_MANAGE) {
             commercialRepository.runMonthlyDepreciation(
-                uiState.value.activeCompanyId, assetId, periodMonth, entryDate, fiscalPeriodId
+                companyId = uiState.value.activeCompanyId,
+                assetId = assetId,
+                periodMonth = periodMonth,
+                entryDate = entryDate,
+                fiscalPeriodId = fiscalPeriodId,
+                actorUserId = uiState.value.activeActorId
             )
         }
     }

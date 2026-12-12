@@ -48,14 +48,22 @@ class BranchAndRecurringRepository(
         nameEn: String,
         city: String,
         phone: String,
-        managerName: String
-    ): BranchEntity {
+        managerName: String,
+        actorUserId: String
+    ): BranchEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = com.example.domain.security.MizanPermission.SETTINGS_MANAGE
+        )
         val cleanName = nameAr.trim()
         require(cleanName.isNotBlank()) { "يرجى إدخال اسم الفرع" }
         val existing = db.growthDao().getBranches(companyId)
         val cleanCode = code.trim().uppercase().ifBlank {
             "B${(existing.size + 1).toString().padStart(2, '0')}"
         }
+        val nowIso = Instant.now().toString()
         val branch = BranchEntity(
             id = "br-${UUID.randomUUID().toString().take(8)}",
             companyId = companyId,
@@ -67,10 +75,22 @@ class BranchAndRecurringRepository(
             managerName = managerName.trim(),
             isMain = existing.isEmpty(),
             isActive = true,
-            createdAt = Instant.now().toString()
+            createdAt = nowIso
         )
         db.growthDao().insertBranch(branch)
-        return branch
+        db.ledgerDao().insertAuditLog(
+            AuditLogEntity(
+                id = "aud-${UUID.randomUUID()}",
+                companyId = companyId,
+                actorUserId = verifiedActor.id,
+                action = "create_branch",
+                entityTable = "branches",
+                entityId = branch.id,
+                summary = "${branch.code} — ${branch.nameAr}",
+                createdAt = nowIso
+            )
+        )
+        branch
     }
 
     // --- Recurring Invoice Templates ---
@@ -88,8 +108,15 @@ class BranchAndRecurringRepository(
         qtyScaled: Long,
         unitPriceMinor: Long,
         taxRateBps: Int,
-        firstRunDate: String
+        firstRunDate: String,
+        actorUserId: String
     ): RecurringInvoiceTemplateEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = com.example.domain.security.MizanPermission.COMMERCIAL_INVOICE
+        )
         require(titleAr.trim().isNotBlank()) { "يرجى إدخال عنوان الفاتورة الدورية" }
         require(unitPriceMinor > 0L) { "السعر يجب أن يكون أكبر من الصفر" }
         val normalizedWarehouseId = warehouseId?.trim()?.ifBlank { null }
@@ -98,6 +125,7 @@ class BranchAndRecurringRepository(
                 ?: throw LedgerConstraintException("23503", "Warehouse '$normalizedWarehouseId' not found.")
             WarehouseManagementRules.ensureWarehouseActiveForPosting(wh, "recurring invoice template")
         }
+        val nowIso = Instant.now().toString()
         val template = RecurringInvoiceTemplateEntity(
             id = "rec-${UUID.randomUUID().toString().take(8)}",
             companyId = companyId,
@@ -117,24 +145,65 @@ class BranchAndRecurringRepository(
             lastRunDate = null,
             runsCompleted = 0,
             isActive = true,
-            createdAt = Instant.now().toString()
+            createdAt = nowIso
         )
         db.growthDao().insertRecurringTemplate(template)
+        db.ledgerDao().insertAuditLog(
+            AuditLogEntity(
+                id = "aud-${UUID.randomUUID()}",
+                companyId = companyId,
+                actorUserId = verifiedActor.id,
+                action = "create_recurring_template",
+                entityTable = "recurring_invoice_templates",
+                entityId = template.id,
+                summary = "${template.titleAr} (${template.frequency})",
+                createdAt = nowIso
+            )
+        )
         template
     }
 
-    suspend fun toggleRecurringActive(template: RecurringInvoiceTemplateEntity) {
-        db.growthDao().updateRecurringTemplate(template.copy(isActive = !template.isActive))
+    suspend fun toggleRecurringActive(
+        template: RecurringInvoiceTemplateEntity,
+        actorUserId: String
+    ) = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = template.companyId,
+            actorUserId = actorUserId,
+            permission = com.example.domain.security.MizanPermission.COMMERCIAL_INVOICE
+        )
+        val updated = template.copy(isActive = !template.isActive)
+        db.growthDao().updateRecurringTemplate(updated)
+        db.ledgerDao().insertAuditLog(
+            AuditLogEntity(
+                id = "aud-${UUID.randomUUID()}",
+                companyId = template.companyId,
+                actorUserId = verifiedActor.id,
+                action = "toggle_recurring_template",
+                entityTable = "recurring_invoice_templates",
+                entityId = template.id,
+                summary = "${template.titleAr}: isActive=${updated.isActive}",
+                createdAt = Instant.now().toString()
+            )
+        )
     }
 
     /**
-     * Issues a real double-entry invoice from a recurring template and advances nextRunDate cleanly.
+     * Issues a real double-entry invoice from a recurring template and advances nextRunDate
+     * atomically inside ONE Room transaction (AUD-03).
      */
     suspend fun executeRecurringTemplateNow(
         template: RecurringInvoiceTemplateEntity,
         fiscalPeriodId: String,
         actorUserId: String
-    ): String {
+    ): String = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = template.companyId,
+            actorUserId = actorUserId,
+            permission = com.example.domain.security.MizanPermission.COMMERCIAL_INVOICE
+        )
         template.warehouseId?.takeIf { it.isNotBlank() }?.let { whId ->
             val wh = db.commercialDao().getWarehouseById(template.companyId, whId)
                 ?: throw LedgerConstraintException("23503", "Warehouse '$whId' not found.")
@@ -151,7 +220,8 @@ class BranchAndRecurringRepository(
             currencyCode = template.currencyCode,
             amountMinor = template.unitPriceMinor
         )
-        val invoice = commercialRepository.postInvoice(
+        val idemKey = "rec-run-${template.id}-${template.runsCompleted + 1}-${runDate}"
+        val invoice = commercialRepository.postInvoiceInternal(
             PostInvoiceCommand(
                 companyId = template.companyId,
                 invoiceType = invType,
@@ -164,8 +234,8 @@ class BranchAndRecurringRepository(
                 paymentMethod = PaymentMethod.CREDIT,
                 settlementAccountId = null,
                 notes = "فاتورة دورية: ${template.titleAr}",
-                idempotencyKey = "rec-run-${template.id}-${template.runsCompleted + 1}-${runDate}",
-                actorUserId = actorUserId,
+                idempotencyKey = idemKey,
+                actorUserId = verifiedActor.id,
                 lines = listOf(
                     InvoiceLineCommand(
                         itemId = template.itemId,
@@ -176,7 +246,8 @@ class BranchAndRecurringRepository(
                         discountMinor = 0L,
                         taxRateBps = template.taxRateBps
                     )
-                )
+                ),
+                branchId = template.branchId
             )
         )
         val nextDate = when (template.frequency) {
@@ -185,28 +256,27 @@ class BranchAndRecurringRepository(
             "yearly" -> runDate.plusYears(1)
             else -> runDate.plusMonths(1)
         }
-        db.withTransaction {
-            db.growthDao().updateRecurringTemplate(
-                template.copy(
-                    lastRunDate = runDate.toString(),
-                    nextRunDate = nextDate.toString(),
-                    runsCompleted = template.runsCompleted + 1
-                )
+        db.growthDao().updateRecurringTemplate(
+            template.copy(
+                lastRunDate = runDate.toString(),
+                nextRunDate = nextDate.toString(),
+                runsCompleted = template.runsCompleted + 1
             )
-            db.ledgerDao().insertAuditLog(
-                AuditLogEntity(
-                    id = "aud-${UUID.randomUUID()}",
-                    companyId = template.companyId,
-                    actorUserId = actorUserId,
-                    action = "execute_recurring_template",
-                    entityTable = "recurring_invoice_templates",
-                    entityId = template.id,
-                    summary = "${invoice.invoiceNumber} | hash=${requestHash.take(16)}",
-                    createdAt = Instant.now().toString()
-                )
+        )
+        db.ledgerDao().insertAuditLog(
+            AuditLogEntity(
+                id = "aud-${UUID.randomUUID()}",
+                companyId = template.companyId,
+                actorUserId = verifiedActor.id,
+                action = "execute_recurring_template",
+                entityTable = "recurring_invoice_templates",
+                entityId = template.id,
+                summary = "${invoice.invoiceNumber} | hash=${requestHash.take(16)}",
+                idempotencyKey = idemKey,
+                createdAt = Instant.now().toString()
             )
-        }
-        return invoice.invoiceNumber
+        )
+        invoice.invoiceNumber
     }
 
     // --- Installment Schedules ---
@@ -218,8 +288,15 @@ class BranchAndRecurringRepository(
         currencyCode: String,
         totalAmountMinor: Long,
         installmentCount: Int,
-        startDateIso: String
-    ): InstallmentPlanEntity {
+        startDateIso: String,
+        actorUserId: String
+    ): InstallmentPlanEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = com.example.domain.security.MizanPermission.COMMERCIAL_INVOICE
+        )
         val amounts = InstallmentMath.splitExactMinor(totalAmountMinor, installmentCount)
         val start = try { LocalDate.parse(startDateIso) } catch (_: Exception) { LocalDate.now() }
         val planId = "inst-${UUID.randomUUID().toString().take(8)}"
@@ -255,16 +332,26 @@ class BranchAndRecurringRepository(
             )
         }
 
-        db.withTransaction {
-            db.growthDao().insertInstallmentPlan(plan)
-            db.growthDao().insertInstallmentItems(items)
-        }
-        return plan
+        db.growthDao().insertInstallmentPlan(plan)
+        db.growthDao().insertInstallmentItems(items)
+        db.ledgerDao().insertAuditLog(
+            AuditLogEntity(
+                id = "aud-${UUID.randomUUID()}",
+                companyId = companyId,
+                actorUserId = verifiedActor.id,
+                action = "create_installment_plan",
+                entityTable = "installment_plans",
+                entityId = plan.id,
+                summary = "${plan.planNumber}: $totalAmountMinor $currencyCode ($installmentCount installments)",
+                createdAt = nowIso
+            )
+        )
+        plan
     }
 
     /**
      * Collects an installment by posting a real double-entry Receipt Voucher (Debit Cash/Bank, Credit AR)
-     * and updating the installment item & parent plan balances atomically.
+     * and updating the installment item & parent plan balances atomically inside ONE Room transaction (AUD-03).
      */
     suspend fun collectInstallment(
         plan: InstallmentPlanEntity,
@@ -273,7 +360,16 @@ class BranchAndRecurringRepository(
         treasuryAccountId: String,
         arAccountId: String,
         actorUserId: String
-    ): String {
+    ): String = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = plan.companyId,
+            actorUserId = actorUserId,
+            permission = com.example.domain.security.MizanPermission.TREASURY_VOUCHER
+        )
+        if (item.companyId != plan.companyId || item.planId != plan.id) {
+            throw LedgerConstraintException("403_TENANT", "Installment item does not belong to the specified plan/company.")
+        }
         require(item.status != "paid") { "تم تحصيل هذا القسط مسبقاً" }
         val today = LocalDate.now().toString()
         val requestHash = OperationRequestHashGuard.hashInstallmentCollection(
@@ -286,7 +382,8 @@ class BranchAndRecurringRepository(
             amountMinor = item.amountMinor,
             treasuryAccountId = treasuryAccountId
         )
-        val voucher = commercialRepository.postVoucher(
+        val idemKey = "inst-pay-${item.id}"
+        val voucher = commercialRepository.postVoucherInternal(
             PostVoucherCommand(
                 companyId = plan.companyId,
                 voucherType = VoucherType.RECEIPT,
@@ -299,42 +396,42 @@ class BranchAndRecurringRepository(
                 exchangeRate = "1.000000",
                 amountMinor = item.amountMinor,
                 description = "تحصيل القسط رقم ${item.installmentNo} من خطة الأقساط ${plan.planNumber}",
-                idempotencyKey = "inst-pay-${item.id}",
-                actorUserId = actorUserId
+                idempotencyKey = idemKey,
+                actorUserId = verifiedActor.id,
+                branchId = plan.branchId
             )
         )
 
-        db.withTransaction {
-            val nowIso = Instant.now().toString()
-            db.growthDao().updateInstallmentItem(
-                item.copy(
-                    paidMinor = item.amountMinor,
-                    status = "paid",
-                    voucherId = voucher.id,
-                    paidAt = nowIso
-                )
+        val nowIso = Instant.now().toString()
+        db.growthDao().updateInstallmentItem(
+            item.copy(
+                paidMinor = item.amountMinor,
+                status = "paid",
+                voucherId = voucher.id,
+                paidAt = nowIso
             )
-            val updatedPaid = plan.paidAmountMinor + item.amountMinor
-            val newStatus = if (updatedPaid >= plan.totalAmountMinor) "completed" else "active"
-            db.growthDao().updateInstallmentPlan(
-                plan.copy(
-                    paidAmountMinor = updatedPaid,
-                    status = newStatus
-                )
+        )
+        val updatedPaid = plan.paidAmountMinor + item.amountMinor
+        val newStatus = if (updatedPaid >= plan.totalAmountMinor) "completed" else "active"
+        db.growthDao().updateInstallmentPlan(
+            plan.copy(
+                paidAmountMinor = updatedPaid,
+                status = newStatus
             )
-            db.ledgerDao().insertAuditLog(
-                AuditLogEntity(
-                    id = "aud-${UUID.randomUUID()}",
-                    companyId = plan.companyId,
-                    actorUserId = actorUserId,
-                    action = "collect_installment",
-                    entityTable = "installment_items",
-                    entityId = item.id,
-                    summary = "${plan.planNumber} #${item.installmentNo} -> ${voucher.voucherNumber} | hash=${requestHash.take(16)}",
-                    createdAt = nowIso
-                )
+        )
+        db.ledgerDao().insertAuditLog(
+            AuditLogEntity(
+                id = "aud-${UUID.randomUUID()}",
+                companyId = plan.companyId,
+                actorUserId = verifiedActor.id,
+                action = "collect_installment",
+                entityTable = "installment_items",
+                entityId = item.id,
+                summary = "${plan.planNumber} #${item.installmentNo} -> ${voucher.voucherNumber} | hash=${requestHash.take(16)}",
+                idempotencyKey = idemKey,
+                createdAt = nowIso
             )
-        }
-        return voucher.voucherNumber
+        )
+        voucher.voucherNumber
     }
 }

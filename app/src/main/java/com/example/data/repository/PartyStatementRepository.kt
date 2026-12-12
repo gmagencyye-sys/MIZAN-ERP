@@ -9,6 +9,7 @@ import com.example.domain.model.PartyStatementReport
 import com.example.domain.model.PartyType
 import com.example.domain.money.LedgerConstraintException
 import com.example.domain.money.MoneyEngine
+import com.example.domain.security.MizanPermission
 import java.time.Instant
 import java.util.UUID
 
@@ -275,6 +276,12 @@ class PartyStatementRepository(
         isArchived: Boolean,
         actorUserId: String
     ): PartyEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAnyPermission(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permissions = setOf(MizanPermission.COMMERCIAL_INVOICE, MizanPermission.LEDGER_POST)
+        )
         val party = commercialDao.getPartyById(companyId, partyId)
             ?: throw LedgerConstraintException("23503", "Party not found.")
         if (creditLimitMinor < 0L) {
@@ -290,7 +297,7 @@ class PartyStatementRepository(
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 action = "update_party_governance",
                 entityTable = "parties",
                 entityId = updated.id,

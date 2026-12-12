@@ -224,7 +224,7 @@ data class PostJournalEntryCommand(
     val description: String,
     val idempotencyKey: String,
     val reversalOfId: String? = null,
-    val actorUserId: String = "usr-owner",
+    val actorUserId: String,
     val lines: List<PostingDraftLine>
 )
 
@@ -234,7 +234,7 @@ data class SaveJournalDraftCommand(
     val fiscalPeriodId: String,
     val draftDate: String,
     val description: String,
-    val actorUserId: String = "usr-owner",
+    val actorUserId: String,
     val lines: List<PostingDraftLine>
 )
 
@@ -268,7 +268,7 @@ data class PostInvoiceCommand(
     val settlementAccountId: String?,
     val notes: String = "",
     val idempotencyKey: String,
-    val actorUserId: String = "usr-owner",
+    val actorUserId: String,
     val lines: List<InvoiceLineCommand>,
     val branchId: String? = null,
     val draftInvoiceId: String? = null,
@@ -298,6 +298,7 @@ data class SaveInvoiceDraftCommand(
     val additionalChargesMinor: Long = 0L,
     val chargesAccountId: String? = null,
     val notes: String = "",
+    val actorUserId: String,
     val lines: List<InvoiceLineCommand>
 )
 
@@ -352,7 +353,7 @@ data class CreateTradeOrderCommand(
     val currencyCode: String,
     val exchangeRate: String = "1.000000",
     val notes: String = "",
-    val actorUserId: String = "usr-owner",
+    val actorUserId: String,
     val lines: List<TradeOrderLineCommand>
 )
 
@@ -370,7 +371,7 @@ data class PostVoucherCommand(
     val amountMinor: Long,
     val description: String,
     val idempotencyKey: String,
-    val actorUserId: String = "usr-owner",
+    val actorUserId: String,
     val branchId: String? = null,
     val lines: List<VoucherLineCommand> = emptyList(),
     val allocationMode: VoucherAllocationMode = VoucherAllocationMode.FIFO,

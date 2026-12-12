@@ -773,6 +773,7 @@ private fun NewJournalEntryDialog(
                                     entryDate = entryDate,
                                     description = description,
                                     idempotencyKey = "manual-${UUID.randomUUID().toString().take(10)}",
+                                    actorUserId = state.activeActorId,
                                     lines = buildDraftLines()
                                 )
                             )

@@ -6,7 +6,6 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.cloud.CloudSyncRepository
 import com.example.data.local.MizanDatabase
-import com.example.data.local.entity.LocalLicenseStateEntity
 import com.example.data.prefs.AppLaunchMode
 import com.example.data.prefs.MizanPreferences
 import com.example.domain.monetization.EcdsaLicenseVerifier
@@ -19,7 +18,6 @@ import com.example.domain.monetization.RewardBonusType
 import com.example.domain.monetization.RewardedAdOutcome
 import com.example.domain.monetization.RewardedAdProvider
 import com.google.firebase.auth.FirebaseAuth
-import java.time.Instant
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -236,16 +234,11 @@ class MonetizationViewModel(
 
             when (val result = EcdsaLicenseVerifier.verifyActivationCode(rawCode, expectedTargets)) {
                 is LicenseVerificationResult.Valid -> {
-                    db.rentalAndMonetizationDao().upsertLicenseState(
-                        LocalLicenseStateEntity(
-                            id = "active_license",
-                            deviceAccountId = deviceId,
-                            planTier = result.payload.planTier,
-                            expiryDateIso = result.payload.expiryDateIso,
-                            signedActivationCode = result.rawCode,
-                            verifiedAt = Instant.now().toString(),
-                            source = "ecdsa_offline"
-                        )
+                    quotaManager.saveVerifiedOfflineLicenseState(
+                        deviceAccountId = deviceId,
+                        planTier = result.payload.planTier,
+                        expiryDateIso = result.payload.expiryDateIso,
+                        signedActivationCode = result.rawCode
                     )
                     val snap = quotaManager.buildQuotaSnapshot(prefs.activeCompanyId)
                     _uiState.update {

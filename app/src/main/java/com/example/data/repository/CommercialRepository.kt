@@ -38,6 +38,8 @@ import com.example.domain.model.VoucherAllocationMode
 import com.example.domain.model.VoucherType
 import com.example.domain.money.LedgerConstraintException
 import com.example.domain.money.MoneyEngine
+import com.example.domain.money.OperationRequestHashGuard
+import com.example.domain.security.MizanPermission
 import kotlinx.coroutines.flow.Flow
 import java.math.BigInteger
 import java.time.Instant
@@ -78,11 +80,23 @@ class CommercialRepository(
         address: String,
         currencyCode: String,
         creditLimitMinor: Long,
-        ledgerAccountId: String
+        ledgerAccountId: String,
+        actorUserId: String
     ): PartyEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAnyPermission(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permissions = setOf(
+                MizanPermission.COMMERCIAL_INVOICE,
+                MizanPermission.COMMERCIAL_ORDER,
+                MizanPermission.LEDGER_POST
+            )
+        )
         if (code.isBlank() || nameAr.isBlank()) {
             throw LedgerConstraintException("23514", "Party code and name are required.")
         }
+        ActorAuthorizationGuard.verifyPostableAccount(db, companyId, ledgerAccountId, "party control account")
         val entity = PartyEntity(
             id = "pty-${companyId.take(6)}-${UUID.randomUUID().toString().take(6)}",
             companyId = companyId,
@@ -99,6 +113,18 @@ class CommercialRepository(
             ledgerAccountId = ledgerAccountId
         )
         commercialDao.insertParty(entity)
+        ledgerDao.insertAuditLog(
+            AuditLogEntity(
+                id = "aud-${UUID.randomUUID()}",
+                companyId = companyId,
+                actorUserId = verifiedActor.id,
+                action = "create_party",
+                entityTable = "parties",
+                entityId = entity.id,
+                summary = "${entity.code} — ${entity.nameAr} (${entity.partyType})",
+                createdAt = Instant.now().toString()
+            )
+        )
         entity
     }
 
@@ -117,11 +143,21 @@ class CommercialRepository(
         reorderLevelScaled: Long,
         inventoryAccountId: String,
         cogsAccountId: String,
-        revenueAccountId: String
+        revenueAccountId: String,
+        actorUserId: String
     ): InventoryItemEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.INVENTORY_MANAGE
+        )
         if (sku.isBlank() || nameAr.isBlank()) {
             throw LedgerConstraintException("23514", "Item SKU and name are required.")
         }
+        ActorAuthorizationGuard.verifyPostableAccount(db, companyId, inventoryAccountId, "item inventory account")
+        ActorAuthorizationGuard.verifyPostableAccount(db, companyId, cogsAccountId, "item COGS account")
+        ActorAuthorizationGuard.verifyPostableAccount(db, companyId, revenueAccountId, "item revenue account")
         val entity = InventoryItemEntity(
             id = "itm-${companyId.take(6)}-${UUID.randomUUID().toString().take(6)}",
             companyId = companyId,
@@ -142,6 +178,18 @@ class CommercialRepository(
             revenueAccountId = revenueAccountId
         )
         commercialDao.insertInventoryItem(entity)
+        ledgerDao.insertAuditLog(
+            AuditLogEntity(
+                id = "aud-${UUID.randomUUID()}",
+                companyId = companyId,
+                actorUserId = verifiedActor.id,
+                action = "create_inventory_item",
+                entityTable = "inventory_items",
+                entityId = entity.id,
+                summary = "${entity.sku} — ${entity.nameAr}",
+                createdAt = Instant.now().toString()
+            )
+        )
         entity
     }
 
@@ -155,6 +203,12 @@ class CommercialRepository(
      * Saves or updates an editable multi-line invoice draft without touching the general ledger or inventory.
      */
     suspend fun saveInvoiceDraft(command: SaveInvoiceDraftCommand): InvoiceEntity = db.withTransaction {
+        ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = command.companyId,
+            actorUserId = command.actorUserId,
+            permission = MizanPermission.COMMERCIAL_INVOICE
+        )
         if (command.lines.isEmpty()) {
             throw LedgerConstraintException("23514", "Invoice draft requires at least one line item.")
         }
@@ -256,7 +310,17 @@ class CommercialRepository(
         draftEntity
     }
 
-    suspend fun deleteInvoiceDraft(companyId: String, draftId: String) = db.withTransaction {
+    suspend fun deleteInvoiceDraft(
+        companyId: String,
+        draftId: String,
+        actorUserId: String
+    ) = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.COMMERCIAL_INVOICE
+        )
         val existing = v6Dao.getInvoiceById(companyId, draftId)
             ?: throw LedgerConstraintException("23503", "Invoice draft not found.")
         if (existing.status != "draft") {
@@ -264,6 +328,18 @@ class CommercialRepository(
         }
         v6Dao.deleteInvoiceLines(companyId, draftId)
         v6Dao.deleteDraftInvoice(companyId, draftId)
+        ledgerDao.insertAuditLog(
+            AuditLogEntity(
+                id = "aud-${UUID.randomUUID()}",
+                companyId = companyId,
+                actorUserId = verifiedActor.id,
+                action = "delete_invoice_draft",
+                entityTable = "invoices",
+                entityId = draftId,
+                summary = "Deleted draft ${existing.invoiceNumber}",
+                createdAt = Instant.now().toString()
+            )
+        )
     }
 
     /**
@@ -275,6 +351,20 @@ class CommercialRepository(
      * - Mixed & partial payments (`payment_allocations`) + strict `OverpaymentPolicy` enforcement
      */
     suspend fun postInvoice(command: PostInvoiceCommand): InvoiceEntity = db.withTransaction {
+        postInvoiceInternal(command)
+    }
+
+    /**
+     * Internal transaction-aware invoice posting kernel. Must be invoked inside a Room transaction.
+     */
+    internal suspend fun postInvoiceInternal(command: PostInvoiceCommand): InvoiceEntity {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = command.companyId,
+            actorUserId = command.actorUserId,
+            permission = MizanPermission.COMMERCIAL_INVOICE
+        )
+        val cleanIdemKey = OperationRequestHashGuard.requireValidIdempotencyKey("postInvoice", command.idempotencyKey)
         val normalizedRate = MoneyEngine.normalizeExchangeRate(command.exchangeRate)
         val requestHash = MoneyEngine.computeCanonicalCommercialHash(
             documentKind = "invoice",
@@ -299,15 +389,15 @@ class CommercialRepository(
                 "${l.itemId.orEmpty()}|${l.warehouseId.orEmpty()}|${l.description.trim()}|${l.qtyScaled}|${l.freeQtyScaled}|${l.unitPriceMinor}|${l.discountMinor}|${l.taxRateBps}|${l.lineChargeMinor}"
             }
         )
-        val existing = commercialDao.getInvoiceByKey(command.companyId, command.idempotencyKey)
+        val existing = commercialDao.getInvoiceByKey(command.companyId, cleanIdemKey)
         if (existing != null) {
-            if (existing.requestHash.isNotEmpty() && existing.requestHash != requestHash) {
-                throw LedgerConstraintException(
-                    "IDEMPOTENCY_CONFLICT",
-                    "Idempotency key '${command.idempotencyKey}' was already used with a different invoice payload."
-                )
-            }
-            return@withTransaction existing
+            OperationRequestHashGuard.verifyNoConflict(
+                operationName = "postInvoice",
+                idempotencyKey = cleanIdemKey,
+                existingHash = existing.requestHash,
+                incomingHash = requestHash
+            )
+            return existing
         }
 
         if (command.lines.isEmpty()) {
@@ -319,7 +409,6 @@ class CommercialRepository(
         val party = commercialDao.getPartyById(command.companyId, command.partyId)
             ?: throw LedgerConstraintException("23503", "Customer/Supplier party not found.")
         val taxRates = commercialDao.getTaxRates(command.companyId)
-        val allAccounts = ledgerDao.getAccounts(command.companyId)
         val fallbackVatAccountId = taxRates.firstOrNull { it.taxAccountId != null }?.taxAccountId
             ?: db.enterpriseDao().getActivePostingMap(command.companyId, PostingMapKeys.VAT_PAYABLE)?.accountId
 
@@ -669,7 +758,7 @@ class CommercialRepository(
                     )
                 }
                 if (advanceCreditMinor > 0L) {
-                    val advAccId = resolveAdvanceAccountId(command.companyId, command.invoiceType, party.ledgerAccountId)
+                    val advAccId = resolveAdvanceAccountId(command.companyId, command.invoiceType, command.currencyCode)
                     resolvedAllocations.add(
                         PaymentAllocationEntity(
                             id = "pal-${UUID.randomUUID().toString().take(8)}",
@@ -712,17 +801,51 @@ class CommercialRepository(
         val journalLines = mutableListOf<PostingDraftLine>()
 
         if (command.invoiceType != InvoiceType.QUOTE && grandTotal > 0L) {
-            val fallbackRevenueAcc = db.enterpriseDao().getActivePostingMap(command.companyId, PostingMapKeys.SALES_REVENUE)?.accountId
-                ?: allAccounts.firstOrNull { it.accountType == "revenue" && it.currencyCode == command.currencyCode && it.isPostable }?.id
-                ?: throw LedgerConstraintException("23503", "No revenue account configured for ${command.currencyCode}.")
-            val fallbackInventoryAcc = db.enterpriseDao().getActivePostingMap(command.companyId, PostingMapKeys.INVENTORY_ASSET)?.accountId
-                ?: allAccounts.firstOrNull { it.accountType == "asset" && it.currencyCode == command.currencyCode && it.isPostable }?.id
-                ?: party.ledgerAccountId
-            val fallbackChargesAcc = command.chargesAccountId
-                ?: db.enterpriseDao().getActivePostingMap(command.companyId, PostingMapKeys.FREIGHT_AND_CHARGES)?.accountId
-                ?: if (command.invoiceType == InvoiceType.SALES || command.invoiceType == InvoiceType.SALES_RETURN) fallbackRevenueAcc else fallbackInventoryAcc
+            var cachedRevenueAcc: String? = null
+            var cachedInventoryAcc: String? = null
+            var cachedChargesAcc: String? = null
 
-            // Aggregate per-line revenue/inventory, per-line tax, and per-line charges (ZERO firstItem/firstOrNull shortcuts!)
+            suspend fun requireDefaultRevenueAccount(): String {
+                return cachedRevenueAcc ?: ActorAuthorizationGuard.resolveVerifiedPostingMapAccountId(
+                    db = db,
+                    companyId = command.companyId,
+                    mapKey = PostingMapKeys.SALES_REVENUE,
+                    expectedCurrencyCode = command.currencyCode
+                ).also { cachedRevenueAcc = it }
+            }
+
+            suspend fun requireDefaultInventoryAccount(): String {
+                return cachedInventoryAcc ?: ActorAuthorizationGuard.resolveVerifiedPostingMapAccountId(
+                    db = db,
+                    companyId = command.companyId,
+                    mapKey = PostingMapKeys.INVENTORY_ASSET,
+                    expectedCurrencyCode = command.currencyCode
+                ).also { cachedInventoryAcc = it }
+            }
+
+            suspend fun requireChargesAccount(): String {
+                return cachedChargesAcc ?: run {
+                    val explicit = command.chargesAccountId?.takeIf { it.isNotBlank() }
+                    if (explicit != null) {
+                        ActorAuthorizationGuard.verifyPostableAccount(
+                            db = db,
+                            companyId = command.companyId,
+                            accountId = explicit,
+                            label = "invoice charges account",
+                            expectedCurrencyCode = command.currencyCode
+                        ).id
+                    } else {
+                        ActorAuthorizationGuard.resolveVerifiedPostingMapAccountId(
+                            db = db,
+                            companyId = command.companyId,
+                            mapKey = PostingMapKeys.FREIGHT_AND_CHARGES,
+                            expectedCurrencyCode = command.currencyCode
+                        )
+                    }
+                }.also { cachedChargesAcc = it }
+            }
+
+            // Aggregate per-line revenue/inventory, per-line tax, and per-line charges (ZERO hardcoded fallbacks!)
             val primaryByAccount = linkedMapOf<String, Long>()
             val taxByAccount = linkedMapOf<String, Long>()
             val chargesByAccount = linkedMapOf<String, Long>()
@@ -731,24 +854,35 @@ class CommercialRepository(
                 val gross = MoneyEngine.computeLineGrossMinor(line.qtyScaled, line.unitPriceMinor)
                 val netLine = MoneyEngine.safeAdd(gross, MoneyEngine.safeNegate(line.discountMinor))
                 val primaryAcc = when (command.invoiceType) {
-                    InvoiceType.SALES, InvoiceType.SALES_RETURN -> line.revenueAccountId ?: fallbackRevenueAcc
-                    InvoiceType.PURCHASE, InvoiceType.PURCHASE_RETURN -> line.inventoryAccountId ?: fallbackInventoryAcc
-                    InvoiceType.QUOTE -> fallbackRevenueAcc
+                    InvoiceType.SALES, InvoiceType.SALES_RETURN -> {
+                        line.revenueAccountId?.takeIf { it.isNotBlank() }?.let {
+                            ActorAuthorizationGuard.verifyPostableAccount(db, command.companyId, it, "line revenue", command.currencyCode).id
+                        } ?: requireDefaultRevenueAccount()
+                    }
+                    InvoiceType.PURCHASE, InvoiceType.PURCHASE_RETURN -> {
+                        line.inventoryAccountId?.takeIf { it.isNotBlank() }?.let {
+                            ActorAuthorizationGuard.verifyPostableAccount(db, command.companyId, it, "line inventory", command.currencyCode).id
+                        } ?: requireDefaultInventoryAccount()
+                    }
+                    InvoiceType.QUOTE -> requireDefaultRevenueAccount()
                 }
                 if (netLine > 0L) {
                     primaryByAccount[primaryAcc] = MoneyEngine.safeAdd(primaryByAccount[primaryAcc] ?: 0L, netLine)
                 }
                 if (line.taxMinor > 0L) {
                     val tAcc = line.taxAccountId ?: fallbackVatAccountId
-                        ?: throw LedgerConstraintException("23503", "No tax account configured for line ${line.lineNo}.")
+                        ?: throw LedgerConstraintException("POSTING_MAP_MISSING", "No active tax account configured for line ${line.lineNo}.")
+                    ActorAuthorizationGuard.verifyPostableAccount(db, command.companyId, tAcc, "line tax", command.currencyCode)
                     taxByAccount[tAcc] = MoneyEngine.safeAdd(taxByAccount[tAcc] ?: 0L, line.taxMinor)
                 }
                 if (line.lineChargeMinor > 0L) {
-                    chargesByAccount[fallbackChargesAcc] = MoneyEngine.safeAdd(chargesByAccount[fallbackChargesAcc] ?: 0L, line.lineChargeMinor)
+                    val chAcc = requireChargesAccount()
+                    chargesByAccount[chAcc] = MoneyEngine.safeAdd(chargesByAccount[chAcc] ?: 0L, line.lineChargeMinor)
                 }
             }
             if (command.additionalChargesMinor > 0L) {
-                chargesByAccount[fallbackChargesAcc] = MoneyEngine.safeAdd(chargesByAccount[fallbackChargesAcc] ?: 0L, command.additionalChargesMinor)
+                val chAcc = requireChargesAccount()
+                chargesByAccount[chAcc] = MoneyEngine.safeAdd(chargesByAccount[chAcc] ?: 0L, command.additionalChargesMinor)
             }
 
             // Aggregate settlement accounts cleanly
@@ -757,7 +891,7 @@ class CommercialRepository(
                 if (amt > 0L) settlementByAccount[accId] = MoneyEngine.safeAdd(settlementByAccount[accId] ?: 0L, amt)
             }
             val advAccId = if (advanceCreditMinor > 0L) {
-                resolveAdvanceAccountId(command.companyId, command.invoiceType, party.ledgerAccountId)
+                resolveAdvanceAccountId(command.companyId, command.invoiceType, command.currencyCode)
             } else null
 
             when (command.invoiceType) {
@@ -959,8 +1093,8 @@ class CommercialRepository(
                     fiscalPeriodId = command.fiscalPeriodId,
                     entryDate = command.issueDate,
                     description = "فاتورة $invoiceNumber — ${party.nameAr}",
-                    idempotencyKey = "je-${command.idempotencyKey}",
-                    actorUserId = command.actorUserId,
+                    idempotencyKey = "je-$cleanIdemKey",
+                    actorUserId = verifiedActor.id,
                     lines = journalLines
                 )
             )
@@ -1006,7 +1140,7 @@ class CommercialRepository(
             paidMinor = paidMinor,
             status = status,
             journalEntryId = journalEntryId,
-            idempotencyKey = command.idempotencyKey,
+            idempotencyKey = cleanIdemKey,
             requestHash = requestHash,
             notes = command.notes.trim(),
             createdAt = nowIso,
@@ -1026,27 +1160,32 @@ class CommercialRepository(
         if (!command.nearDuplicateOverrideReason.isNullOrBlank()) {
             sequenceRepo.logNearDuplicateOverride(
                 companyId = command.companyId,
-                actorUserId = command.actorUserId,
+                actorUserId = verifiedActor.id,
                 entityTable = "invoices",
                 entityId = invoice.id,
                 docNumber = invoice.invoiceNumber,
                 reason = command.nearDuplicateOverrideReason
             )
         }
-        invoice
+        return invoice
     }
 
     private suspend fun resolveAdvanceAccountId(
         companyId: String,
         invoiceType: InvoiceType,
-        fallbackPartyAccountId: String
+        expectedCurrencyCode: String
     ): String {
         val mapKey = when (invoiceType) {
             InvoiceType.SALES, InvoiceType.SALES_RETURN -> PostingMapKeys.CUSTOMER_ADVANCES
             InvoiceType.PURCHASE, InvoiceType.PURCHASE_RETURN -> PostingMapKeys.SUPPLIER_ADVANCES
             InvoiceType.QUOTE -> PostingMapKeys.CUSTOMER_ADVANCES
         }
-        return db.enterpriseDao().getActivePostingMap(companyId, mapKey)?.accountId ?: fallbackPartyAccountId
+        return ActorAuthorizationGuard.resolveVerifiedPostingMapAccountId(
+            db = db,
+            companyId = companyId,
+            mapKey = mapKey,
+            expectedCurrencyCode = expectedCurrencyCode
+        )
     }
 
     suspend fun postStockAdjustment(
@@ -1059,10 +1198,75 @@ class CommercialRepository(
         unitCostMinor: Long,
         offsetAccountId: String,
         reason: String,
-        idempotencyKey: String = "adj-${UUID.randomUUID().toString().take(8)}"
+        idempotencyKey: String = "adj-${UUID.randomUUID().toString().take(8)}",
+        actorUserId: String
     ): StockMovementEntity = db.withTransaction {
-        val existing = commercialDao.getStockMovementByKey(companyId, idempotencyKey)
-        if (existing != null) return@withTransaction existing
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.INVENTORY_MANAGE
+        )
+        val cleanKey = OperationRequestHashGuard.requireValidIdempotencyKey("postStockAdjustment", idempotencyKey)
+        val incomingHash = OperationRequestHashGuard.hashStockAdjustment(
+            companyId = companyId,
+            itemId = itemId,
+            warehouseId = warehouseId,
+            fiscalPeriodId = fiscalPeriodId,
+            adjustmentDate = adjustmentDate,
+            qtyDeltaScaled = qtyDeltaScaled,
+            unitCostMinor = unitCostMinor,
+            offsetAccountId = offsetAccountId,
+            reason = reason
+        )
+        val existing = commercialDao.getStockMovementByKey(companyId, cleanKey)
+        if (existing != null) {
+            val existingJe = existing.journalEntryId?.let { ledgerDao.getJournalEntryById(companyId, it) }
+            val existingPostings = existingJe?.let { ledgerDao.getPostingsForEntry(companyId, it.id) }.orEmpty()
+            val expectedItem = commercialDao.getInventoryItemById(companyId, existing.itemId)
+            val existingOffsetAcc = existingPostings.firstOrNull { it.accountId != expectedItem?.inventoryAccountId }?.accountId
+            val existingReasonPrefix = expectedItem?.let { "تسوية مخزون (${it.sku}): " } ?: ""
+            val existingReason = existingJe?.description?.removePrefix(existingReasonPrefix).orEmpty()
+            val existingUnitCostForHash = if (existing.qtyDeltaScaled > 0L) {
+                if (unitCostMinor == 0L && expectedItem != null && existing.unitCostMinor == expectedItem.weightedAvgCostMinor) 0L else existing.unitCostMinor
+            } else {
+                unitCostMinor
+            }
+            val existingHash = if (existing.movementType == "adjustment" && existingJe != null && existingOffsetAcc != null) {
+                OperationRequestHashGuard.hashStockAdjustment(
+                    companyId = companyId,
+                    itemId = existing.itemId,
+                    warehouseId = existing.warehouseId,
+                    fiscalPeriodId = existingJe.fiscalPeriodId,
+                    adjustmentDate = existing.movementDate,
+                    qtyDeltaScaled = existing.qtyDeltaScaled,
+                    unitCostMinor = existingUnitCostForHash,
+                    offsetAccountId = existingOffsetAcc,
+                    reason = if (reason.isBlank() && expectedItem != null && existingReason == expectedItem.nameAr) "" else existingReason
+                )
+            } else if (existing.movementType == "adjustment" && existing.journalEntryId == null) {
+                OperationRequestHashGuard.hashStockAdjustment(
+                    companyId = companyId,
+                    itemId = existing.itemId,
+                    warehouseId = existing.warehouseId,
+                    fiscalPeriodId = fiscalPeriodId,
+                    adjustmentDate = existing.movementDate,
+                    qtyDeltaScaled = existing.qtyDeltaScaled,
+                    unitCostMinor = existing.unitCostMinor,
+                    offsetAccountId = offsetAccountId,
+                    reason = reason
+                )
+            } else {
+                ""
+            }
+            OperationRequestHashGuard.verifyNoConflict(
+                operationName = "postStockAdjustment",
+                idempotencyKey = cleanKey,
+                existingHash = existingHash,
+                incomingHash = incomingHash
+            )
+            return@withTransaction existing
+        }
         if (qtyDeltaScaled == 0L) {
             throw LedgerConstraintException("23514", "Adjustment quantity delta cannot be zero.")
         }
@@ -1071,11 +1275,14 @@ class CommercialRepository(
         val warehouse = commercialDao.getWarehouseById(companyId, warehouseId)
             ?: throw LedgerConstraintException("23503", "Warehouse not found.")
         WarehouseManagementRules.ensureWarehouseActiveForPosting(warehouse, "stock adjustment")
+        ActorAuthorizationGuard.verifyPostableAccount(db, companyId, offsetAccountId, "stock adjustment offset", item.currencyCode)
 
         val totalCost: Long
+        val storedUnitCost: Long
         val journalLines: List<PostingDraftLine>
         if (qtyDeltaScaled > 0L) {
             val effectiveCost = if (unitCostMinor > 0L) unitCostMinor else item.weightedAvgCostMinor
+            storedUnitCost = effectiveCost
             applyInboundStock(companyId, item, warehouseId, qtyDeltaScaled, effectiveCost, adjustmentDate)
             totalCost = MoneyEngine.computeLineGrossMinor(qtyDeltaScaled, effectiveCost)
             journalLines = listOf(
@@ -1085,6 +1292,7 @@ class CommercialRepository(
         } else {
             val absQty = MoneyEngine.safeNegate(qtyDeltaScaled)
             totalCost = applyOutboundStock(companyId, item, warehouse, absQty)
+            storedUnitCost = MoneyEngine.computeWeightedAvgUnitCost(totalCost, absQty)
             journalLines = listOf(
                 PostingDraftLine(offsetAccountId, item.currencyCode, totalCost, "1.000000", reason),
                 PostingDraftLine(item.inventoryAccountId, item.currencyCode, MoneyEngine.safeNegate(totalCost), "1.000000", "تسوية نقص مخزون ${item.sku}")
@@ -1098,12 +1306,14 @@ class CommercialRepository(
                     fiscalPeriodId = fiscalPeriodId,
                     entryDate = adjustmentDate,
                     description = "تسوية مخزون (${item.sku}): ${reason.ifBlank { item.nameAr }}",
-                    idempotencyKey = "je-$idempotencyKey",
+                    idempotencyKey = "je-$cleanKey",
+                    actorUserId = verifiedActor.id,
                     lines = journalLines
                 )
             ).entry.id
         } else null
 
+        val nowIso = Instant.now().toString()
         val movement = StockMovementEntity(
             id = "mov-${UUID.randomUUID().toString().take(8)}",
             companyId = companyId,
@@ -1113,14 +1323,27 @@ class CommercialRepository(
             movementType = "adjustment",
             movementDate = adjustmentDate,
             qtyDeltaScaled = qtyDeltaScaled,
-            unitCostMinor = if (qtyDeltaScaled > 0L) unitCostMinor else MoneyEngine.computeWeightedAvgUnitCost(totalCost, MoneyEngine.safeNegate(qtyDeltaScaled)),
+            unitCostMinor = storedUnitCost,
             totalCostMinor = totalCost,
             referenceNo = "ADJ-${UUID.randomUUID().toString().take(4).uppercase()}",
             journalEntryId = entryId,
-            idempotencyKey = idempotencyKey,
-            createdAt = Instant.now().toString()
+            idempotencyKey = cleanKey,
+            createdAt = nowIso
         )
         commercialDao.insertStockMovement(movement)
+        ledgerDao.insertAuditLog(
+            AuditLogEntity(
+                id = "aud-${UUID.randomUUID()}",
+                companyId = companyId,
+                actorUserId = verifiedActor.id,
+                action = "stock_adjustment",
+                entityTable = "stock_movements",
+                entityId = movement.id,
+                summary = "${item.sku} delta=$qtyDeltaScaled hash=${incomingHash.take(12)}",
+                idempotencyKey = cleanKey,
+                createdAt = nowIso
+            )
+        )
         movement
     }
 
@@ -1131,10 +1354,46 @@ class CommercialRepository(
         toWarehouseId: String,
         transferDate: String,
         qtyScaled: Long,
-        idempotencyKey: String = "trf-${UUID.randomUUID().toString().take(8)}"
+        idempotencyKey: String = "trf-${UUID.randomUUID().toString().take(8)}",
+        actorUserId: String
     ): StockMovementEntity = db.withTransaction {
-        val existing = commercialDao.getStockMovementByKey(companyId, idempotencyKey)
-        if (existing != null) return@withTransaction existing
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.INVENTORY_MANAGE
+        )
+        val cleanKey = OperationRequestHashGuard.requireValidIdempotencyKey("transferInventory", idempotencyKey)
+        val incomingHash = OperationRequestHashGuard.hashInventoryTransfer(
+            companyId = companyId,
+            itemId = itemId,
+            fromWarehouseId = fromWarehouseId,
+            toWarehouseId = toWarehouseId,
+            transferDate = transferDate,
+            qtyScaled = qtyScaled
+        )
+        val existing = commercialDao.getStockMovementByKey(companyId, cleanKey)
+        if (existing != null) {
+            val existingHash = if (existing.movementType == "transfer") {
+                OperationRequestHashGuard.hashInventoryTransfer(
+                    companyId = companyId,
+                    itemId = existing.itemId,
+                    fromWarehouseId = existing.warehouseId,
+                    toWarehouseId = existing.targetWarehouseId.orEmpty(),
+                    transferDate = existing.movementDate,
+                    qtyScaled = existing.qtyDeltaScaled
+                )
+            } else {
+                ""
+            }
+            OperationRequestHashGuard.verifyNoConflict(
+                operationName = "transferInventory",
+                idempotencyKey = cleanKey,
+                existingHash = existingHash,
+                incomingHash = incomingHash
+            )
+            return@withTransaction existing
+        }
         if (fromWarehouseId == toWarehouseId) {
             throw LedgerConstraintException("23514", "Source and destination warehouses must differ.")
         }
@@ -1155,6 +1414,7 @@ class CommercialRepository(
         val reloaded = commercialDao.getInventoryItemById(companyId, itemId)!!
         applyInboundStock(companyId, reloaded, toWarehouseId, qtyScaled, unitCost, transferDate)
 
+        val nowIso = Instant.now().toString()
         val movement = StockMovementEntity(
             id = "mov-${UUID.randomUUID().toString().take(8)}",
             companyId = companyId,
@@ -1168,14 +1428,43 @@ class CommercialRepository(
             totalCostMinor = transferredCost,
             referenceNo = "TRF-${UUID.randomUUID().toString().take(4).uppercase()}",
             journalEntryId = null,
-            idempotencyKey = idempotencyKey,
-            createdAt = Instant.now().toString()
+            idempotencyKey = cleanKey,
+            createdAt = nowIso
         )
         commercialDao.insertStockMovement(movement)
+        ledgerDao.insertAuditLog(
+            AuditLogEntity(
+                id = "aud-${UUID.randomUUID()}",
+                companyId = companyId,
+                actorUserId = verifiedActor.id,
+                action = "inventory_transfer",
+                entityTable = "stock_movements",
+                entityId = movement.id,
+                summary = "${item.sku} $fromWarehouseId->$toWarehouseId qty=$qtyScaled hash=${incomingHash.take(12)}",
+                idempotencyKey = cleanKey,
+                createdAt = nowIso
+            )
+        )
         movement
     }
 
     suspend fun postVoucher(command: PostVoucherCommand): VoucherEntity = db.withTransaction {
+        postVoucherInternal(command)
+    }
+
+    /**
+     * Internal transaction-aware voucher posting kernel. Must be invoked inside a Room transaction.
+     * Enforces RBAC, canonical requestHash idempotency, active treasury accounts, and atomic
+     * non-negative treasury balance checks (Deny-by-Default; Room v8 has no overdraft policy column).
+     */
+    internal suspend fun postVoucherInternal(command: PostVoucherCommand): VoucherEntity {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = command.companyId,
+            actorUserId = command.actorUserId,
+            permission = MizanPermission.TREASURY_VOUCHER
+        )
+        val cleanIdemKey = OperationRequestHashGuard.requireValidIdempotencyKey("postVoucher", command.idempotencyKey)
         val normalizedRate = MoneyEngine.normalizeExchangeRate(command.exchangeRate)
         val normalizedTargetRate = command.targetExchangeRate?.takeIf { it.isNotBlank() }?.let {
             MoneyEngine.normalizeExchangeRate(it)
@@ -1205,15 +1494,15 @@ class CommercialRepository(
                 "${l.accountId}|${l.partyId.orEmpty()}|${l.amountMinor}|${l.description.trim()}"
             }
         )
-        val existing = commercialDao.getVoucherByKey(command.companyId, command.idempotencyKey)
+        val existing = commercialDao.getVoucherByKey(command.companyId, cleanIdemKey)
         if (existing != null) {
-            if (existing.requestHash.isNotEmpty() && existing.requestHash != requestHash) {
-                throw LedgerConstraintException(
-                    "IDEMPOTENCY_CONFLICT",
-                    "Idempotency key '${command.idempotencyKey}' was already used with a different voucher payload."
-                )
-            }
-            return@withTransaction existing
+            OperationRequestHashGuard.verifyNoConflict(
+                operationName = "postVoucher",
+                idempotencyKey = cleanIdemKey,
+                existingHash = existing.requestHash,
+                incomingHash = requestHash
+            )
+            return existing
         }
         if (command.amountMinor <= 0L) {
             throw LedgerConstraintException("23514", "Voucher amount must be strictly positive.")
@@ -1223,6 +1512,30 @@ class CommercialRepository(
         }
         val treasury = commercialDao.getTreasuryAccountById(command.companyId, command.treasuryAccountId)
             ?: throw LedgerConstraintException("23503", "Treasury account not found.")
+        if (!treasury.isActive) {
+            throw LedgerConstraintException("42501", "Treasury account '${treasury.nameAr}' is inactive.")
+        }
+
+        // Atomic Deny-by-Default Non-Negative Treasury Balance Guard (AUD-07).
+        // Room v8 schema does not carry a configurable overdraft/allowNegativeBalance column;
+        // disbursements and transfers strictly require sufficient live treasury balance inside this transaction.
+        if (command.voucherType == VoucherType.PAYMENT ||
+            command.voucherType == VoucherType.EXPENSE ||
+            command.voucherType == VoucherType.TRANSFER
+        ) {
+            val totalOutflow = if (command.voucherType == VoucherType.TRANSFER) {
+                MoneyEngine.safeAdd(command.amountMinor, command.feeMinor)
+            } else {
+                command.amountMinor
+            }
+            val currentBalanceMinor = ledgerDao.getAccountNetBalanceMinor(command.companyId, treasury.ledgerAccountId)
+            if (currentBalanceMinor < totalOutflow) {
+                throw LedgerConstraintException(
+                    "INSUFFICIENT_TREASURY_BALANCE",
+                    "رصيد الخزينة '${treasury.nameAr}' ($currentBalanceMinor) غير كافٍ لصرف ($totalOutflow). الرصيد السالب ممنوع افتراضياً."
+                )
+            }
+        }
 
         val docPrefix = when (command.voucherType) {
             VoucherType.RECEIPT -> "RV"
@@ -1332,19 +1645,42 @@ class CommercialRepository(
             VoucherType.TRANSFER -> {
                 val targetTrs = command.targetTreasuryAccountId?.let { commercialDao.getTreasuryAccountById(command.companyId, it) }
                     ?: throw LedgerConstraintException("23503", "Target treasury account is required for transfers.")
+                if (!targetTrs.isActive) {
+                    throw LedgerConstraintException("42501", "Target treasury account '${targetTrs.nameAr}' is inactive.")
+                }
+                if (targetTrs.id == treasury.id) {
+                    throw LedgerConstraintException("23514", "Source and target treasury accounts must differ.")
+                }
                 val targetCcy = (command.targetCurrencyCode ?: targetTrs.currencyCode).uppercase()
                 val sourceCcy = command.currencyCode.uppercase()
                 resolvedTargetCurrency = targetCcy
+
+                suspend fun resolveTransferFeeAccount(): String {
+                    val explicit = command.feeAccountId?.takeIf { it.isNotBlank() }
+                    return if (explicit != null) {
+                        ActorAuthorizationGuard.verifyPostableAccount(
+                            db = db,
+                            companyId = command.companyId,
+                            accountId = explicit,
+                            label = "transfer fee account",
+                            expectedCurrencyCode = sourceCcy
+                        ).id
+                    } else {
+                        ActorAuthorizationGuard.resolveVerifiedPostingMapAccountId(
+                            db = db,
+                            companyId = command.companyId,
+                            mapKey = PostingMapKeys.BANK_CHARGES,
+                            expectedCurrencyCode = sourceCcy
+                        )
+                    }
+                }
 
                 if (targetCcy == sourceCcy) {
                     resolvedTargetAmount = command.amountMinor
                     val totalOutflow = MoneyEngine.safeAdd(command.amountMinor, command.feeMinor)
                     postingLines.add(PostingDraftLine(targetTrs.ledgerAccountId, sourceCcy, command.amountMinor, normalizedRate, "تحويل وارد $voucherNumber"))
                     if (command.feeMinor > 0L) {
-                        val feeAcc = command.feeAccountId
-                            ?: db.enterpriseDao().getActivePostingMap(command.companyId, PostingMapKeys.BANK_CHARGES)?.accountId
-                            ?: ledgerDao.getAccounts(command.companyId).firstOrNull { it.accountType == "expense" && it.currencyCode == sourceCcy && it.isPostable }?.id
-                            ?: throw LedgerConstraintException("23503", "No fee expense account found for $sourceCcy.")
+                        val feeAcc = resolveTransferFeeAccount()
                         postingLines.add(PostingDraftLine(feeAcc, sourceCcy, command.feeMinor, normalizedRate, "عمولة تحويل $voucherNumber"))
                     }
                     postingLines.add(PostingDraftLine(treasury.ledgerAccountId, sourceCcy, MoneyEngine.safeNegate(totalOutflow), normalizedRate, "تحويل صادر $voucherNumber"))
@@ -1365,19 +1701,16 @@ class CommercialRepository(
                             ?: throw LedgerConstraintException("23514", "Exchange rate required for target currency $targetCcy.")
                     }
                     val allAccounts = ledgerDao.getAccounts(command.companyId)
-                    val fxSrcAcc = allAccounts.firstOrNull { it.isFxPosition && it.currencyCode == sourceCcy && it.isActive }
+                    val fxSrcAcc = allAccounts.firstOrNull { it.isFxPosition && it.currencyCode == sourceCcy && it.isActive && !it.isArchived }
                         ?: throw LedgerConstraintException("23503", "FX position account not configured for $sourceCcy.")
-                    val fxTgtAcc = allAccounts.firstOrNull { it.isFxPosition && it.currencyCode == targetCcy && it.isActive }
+                    val fxTgtAcc = allAccounts.firstOrNull { it.isFxPosition && it.currencyCode == targetCcy && it.isActive && !it.isArchived }
                         ?: throw LedgerConstraintException("23503", "FX position account not configured for $targetCcy.")
 
                     val totalSrcOutflow = MoneyEngine.safeAdd(command.amountMinor, command.feeMinor)
                     // Source currency balanced leg
                     postingLines.add(PostingDraftLine(fxSrcAcc.id, sourceCcy, command.amountMinor, normalizedRate, "مركز صرف تحويل $voucherNumber ($sourceCcy->$targetCcy)"))
                     if (command.feeMinor > 0L) {
-                        val feeAcc = command.feeAccountId
-                            ?: db.enterpriseDao().getActivePostingMap(command.companyId, PostingMapKeys.BANK_CHARGES)?.accountId
-                            ?: allAccounts.firstOrNull { it.accountType == "expense" && it.currencyCode == sourceCcy && it.isPostable }?.id
-                            ?: throw LedgerConstraintException("23503", "No fee expense account found for $sourceCcy.")
+                        val feeAcc = resolveTransferFeeAccount()
                         postingLines.add(PostingDraftLine(feeAcc, sourceCcy, command.feeMinor, normalizedRate, "عمولة تحويل عملة $voucherNumber"))
                     }
                     postingLines.add(PostingDraftLine(treasury.ledgerAccountId, sourceCcy, MoneyEngine.safeNegate(totalSrcOutflow), normalizedRate, "تحويل صادر $voucherNumber"))
@@ -1394,8 +1727,8 @@ class CommercialRepository(
                 fiscalPeriodId = command.fiscalPeriodId,
                 entryDate = command.voucherDate,
                 description = "سند $voucherNumber — ${command.description}",
-                idempotencyKey = "je-${command.idempotencyKey}",
-                actorUserId = command.actorUserId,
+                idempotencyKey = "je-$cleanIdemKey",
+                actorUserId = verifiedActor.id,
                 lines = postingLines
             )
         )
@@ -1544,8 +1877,8 @@ class CommercialRepository(
                             fiscalPeriodId = command.fiscalPeriodId,
                             entryDate = command.voucherDate,
                             description = "فروق عملة محققة (FX-REALIZED) عند تسوية $voucherNumber",
-                            idempotencyKey = "je-fxreal-${command.idempotencyKey}",
-                            actorUserId = command.actorUserId,
+                            idempotencyKey = "je-fxreal-$cleanIdemKey",
+                            actorUserId = verifiedActor.id,
                             lines = listOf(
                                 PostingDraftLine(baseCashId, baseCur.code, totalRealizedFxBase, "1.000000", "تسوية فرق صرف محقق $voucherNumber"),
                                 PostingDraftLine(fxAccId, baseCur.code, MoneyEngine.safeNegate(totalRealizedFxBase), "1.000000", "ربح/خسارة صرف محققة $voucherNumber")
@@ -1572,7 +1905,7 @@ class CommercialRepository(
             amountMinor = command.amountMinor,
             description = command.description.trim(),
             journalEntryId = posted.entry.id,
-            idempotencyKey = command.idempotencyKey,
+            idempotencyKey = cleanIdemKey,
             requestHash = requestHash,
             reconciled = false,
             createdAt = nowIso,
@@ -1622,22 +1955,29 @@ class CommercialRepository(
         if (!command.nearDuplicateOverrideReason.isNullOrBlank()) {
             sequenceRepo.logNearDuplicateOverride(
                 companyId = command.companyId,
-                actorUserId = command.actorUserId,
+                actorUserId = verifiedActor.id,
                 entityTable = "vouchers",
                 entityId = voucher.id,
                 docNumber = voucher.voucherNumber,
                 reason = command.nearDuplicateOverrideReason
             )
         }
-        voucher
+        return voucher
     }
 
     suspend fun recordBankReconciliation(
         companyId: String,
         treasuryAccountId: String,
         statementDate: String,
-        statementBalanceMinor: Long
+        statementBalanceMinor: Long,
+        actorUserId: String
     ): BankReconciliationEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.TREASURY_VOUCHER
+        )
         val treasury = commercialDao.getTreasuryAccountById(companyId, treasuryAccountId)
             ?: throw LedgerConstraintException("23503", "Treasury account not found.")
         val bookBalanceMinor = ledgerDao.getAccountNetBalanceMinor(companyId, treasury.ledgerAccountId)
@@ -1658,7 +1998,7 @@ class CommercialRepository(
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = "usr-owner",
+                actorUserId = verifiedActor.id,
                 action = "bank_reconciliation",
                 entityTable = "bank_reconciliations",
                 entityId = rec.id,
@@ -1686,31 +2026,68 @@ class CommercialRepository(
         deprExpenseAccountId: String,
         paymentAccountId: String,
         fiscalPeriodId: String,
-        idempotencyKey: String = "fa-reg-${UUID.randomUUID().toString().take(8)}"
+        idempotencyKey: String = "fa-reg-${UUID.randomUUID().toString().take(8)}",
+        actorUserId: String
     ): FixedAssetEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.ASSETS_MANAGE
+        )
+        val cleanKey = OperationRequestHashGuard.requireValidIdempotencyKey("registerFixedAsset", idempotencyKey)
         if (acquisitionCostMinor <= 0L || usefulLifeMonths <= 0) {
             throw LedgerConstraintException("23514", "Asset cost and useful life must be positive.")
         }
         if (salvageValueMinor < 0L || salvageValueMinor >= acquisitionCostMinor) {
             throw LedgerConstraintException("23514", "Salvage value must be >= 0 and less than acquisition cost.")
         }
-        ledgerRepository.postJournalEntryInternal(
+        ActorAuthorizationGuard.verifyPostableAccount(db, companyId, assetAccountId, "fixed asset account", currencyCode)
+        ActorAuthorizationGuard.verifyPostableAccount(db, companyId, accumDeprAccountId, "accumulated depreciation account", currencyCode)
+        ActorAuthorizationGuard.verifyPostableAccount(db, companyId, deprExpenseAccountId, "depreciation expense account", currencyCode)
+        ActorAuthorizationGuard.verifyPostableAccount(db, companyId, paymentAccountId, "fixed asset payment account", currencyCode)
+
+        val posted = ledgerRepository.postJournalEntryInternal(
             PostJournalEntryCommand(
                 companyId = companyId,
                 fiscalPeriodId = fiscalPeriodId,
                 entryDate = acquisitionDate,
                 description = "إثبات أصل ثابت ($assetCode): $nameAr",
-                idempotencyKey = "je-$idempotencyKey",
+                idempotencyKey = "je-$cleanKey",
+                actorUserId = verifiedActor.id,
                 lines = listOf(
                     PostingDraftLine(assetAccountId, currencyCode, acquisitionCostMinor, "1.000000", "اقتناء أصل $assetCode"),
                     PostingDraftLine(paymentAccountId, currencyCode, MoneyEngine.safeNegate(acquisitionCostMinor), "1.000000", "سداد اقتناء أصل $assetCode")
                 )
             )
         )
+        val normalizedCode = assetCode.trim().uppercase()
+        if (posted.replayed) {
+            val matched = db.openHelper.readableDatabase.query(
+                "SELECT id FROM fixed_assets WHERE companyId = ? AND assetCode = ? LIMIT 1",
+                arrayOf(companyId, normalizedCode)
+            ).use { c ->
+                if (c.moveToFirst()) commercialDao.getFixedAssetById(companyId, c.getString(0)) else null
+            }
+            if (matched != null) {
+                val incomingHash = OperationRequestHashGuard.hashFixedAssetRegistration(
+                    companyId, normalizedCode, nameAr, acquisitionDate, currencyCode,
+                    acquisitionCostMinor, salvageValueMinor, usefulLifeMonths, depreciationMethod.dbValue,
+                    assetAccountId, accumDeprAccountId, deprExpenseAccountId, paymentAccountId, fiscalPeriodId
+                )
+                val existingHash = OperationRequestHashGuard.hashFixedAssetRegistration(
+                    companyId, matched.assetCode, matched.nameAr, matched.acquisitionDate, matched.currencyCode,
+                    matched.acquisitionCostMinor, matched.salvageValueMinor, matched.usefulLifeMonths, matched.depreciationMethod,
+                    matched.assetAccountId, matched.accumDeprAccountId, matched.deprExpenseAccountId, paymentAccountId, fiscalPeriodId
+                )
+                OperationRequestHashGuard.verifyNoConflict("registerFixedAsset", cleanKey, existingHash, incomingHash)
+                return@withTransaction matched
+            }
+        }
         val asset = FixedAssetEntity(
             id = "fa-${companyId.take(6)}-${UUID.randomUUID().toString().take(6)}",
             companyId = companyId,
-            assetCode = assetCode.trim().uppercase(),
+            assetCode = normalizedCode,
             nameAr = nameAr.trim(),
             nameEn = nameEn.trim().ifEmpty { nameAr.trim() },
             categoryAr = categoryAr.trim().ifEmpty { "معدات" },
@@ -1727,6 +2104,19 @@ class CommercialRepository(
             status = "active"
         )
         commercialDao.insertFixedAsset(asset)
+        ledgerDao.insertAuditLog(
+            AuditLogEntity(
+                id = "aud-${UUID.randomUUID()}",
+                companyId = companyId,
+                actorUserId = verifiedActor.id,
+                action = "register_fixed_asset",
+                entityTable = "fixed_assets",
+                entityId = asset.id,
+                summary = "${asset.assetCode} — ${asset.nameAr}",
+                idempotencyKey = cleanKey,
+                createdAt = Instant.now().toString()
+            )
+        )
         asset
     }
 
@@ -1736,10 +2126,69 @@ class CommercialRepository(
         periodMonth: String, // YYYY-MM
         entryDate: String,
         fiscalPeriodId: String,
-        idempotencyKey: String = "dep-$assetId-$periodMonth"
+        idempotencyKey: String = "dep-$assetId-$periodMonth",
+        actorUserId: String
     ): DepreciationRunEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.ASSETS_MANAGE
+        )
+        val cleanKey = OperationRequestHashGuard.requireValidIdempotencyKey("runMonthlyDepreciation", idempotencyKey)
+        val incomingHash = OperationRequestHashGuard.hashMonthlyDepreciation(
+            companyId = companyId,
+            assetId = assetId,
+            periodMonth = periodMonth,
+            entryDate = entryDate,
+            fiscalPeriodId = fiscalPeriodId
+        )
+
+        val existingByKey = commercialDao.getDepreciationRunByKey(companyId, cleanKey)
+        if (existingByKey != null) {
+            val existingJe = ledgerDao.getJournalEntryById(companyId, existingByKey.journalEntryId)
+            val existingHash = if (existingJe != null) {
+                OperationRequestHashGuard.hashMonthlyDepreciation(
+                    companyId = companyId,
+                    assetId = existingByKey.assetId,
+                    periodMonth = existingByKey.periodMonth,
+                    entryDate = existingJe.entryDate,
+                    fiscalPeriodId = existingJe.fiscalPeriodId
+                )
+            } else {
+                ""
+            }
+            OperationRequestHashGuard.verifyNoConflict(
+                operationName = "runMonthlyDepreciation",
+                idempotencyKey = cleanKey,
+                existingHash = existingHash,
+                incomingHash = incomingHash
+            )
+            return@withTransaction existingByKey
+        }
+
         val existingRun = commercialDao.getDepreciationRun(companyId, assetId, periodMonth)
-        if (existingRun != null) return@withTransaction existingRun
+        if (existingRun != null) {
+            val existingJe = ledgerDao.getJournalEntryById(companyId, existingRun.journalEntryId)
+            val existingHash = if (existingJe != null) {
+                OperationRequestHashGuard.hashMonthlyDepreciation(
+                    companyId = companyId,
+                    assetId = existingRun.assetId,
+                    periodMonth = existingRun.periodMonth,
+                    entryDate = existingJe.entryDate,
+                    fiscalPeriodId = existingJe.fiscalPeriodId
+                )
+            } else {
+                ""
+            }
+            OperationRequestHashGuard.verifyNoConflict(
+                operationName = "runMonthlyDepreciation",
+                idempotencyKey = cleanKey,
+                existingHash = existingHash,
+                incomingHash = incomingHash
+            )
+            return@withTransaction existingRun
+        }
 
         val asset = commercialDao.getFixedAssetById(companyId, assetId)
             ?: throw LedgerConstraintException("23503", "Fixed asset not found.")
@@ -1773,7 +2222,8 @@ class CommercialRepository(
                 fiscalPeriodId = fiscalPeriodId,
                 entryDate = entryDate,
                 description = "قسط الإهلاك الشهري ($periodMonth) — ${asset.assetCode} ${asset.nameAr}",
-                idempotencyKey = "je-$idempotencyKey",
+                idempotencyKey = "je-$cleanKey",
+                actorUserId = verifiedActor.id,
                 lines = listOf(
                     PostingDraftLine(asset.deprExpenseAccountId, asset.currencyCode, deprAmount, "1.000000", "مصروف إهلاك ${asset.assetCode}"),
                     PostingDraftLine(asset.accumDeprAccountId, asset.currencyCode, MoneyEngine.safeNegate(deprAmount), "1.000000", "مجمع إهلاك ${asset.assetCode}")
@@ -1790,6 +2240,7 @@ class CommercialRepository(
             )
         )
 
+        val nowIso = Instant.now().toString()
         val run = DepreciationRunEntity(
             id = "dpr-${UUID.randomUUID().toString().take(8)}",
             companyId = companyId,
@@ -1797,10 +2248,23 @@ class CommercialRepository(
             periodMonth = periodMonth,
             amountMinor = deprAmount,
             journalEntryId = posted.entry.id,
-            idempotencyKey = idempotencyKey,
-            createdAt = Instant.now().toString()
+            idempotencyKey = cleanKey,
+            createdAt = nowIso
         )
         commercialDao.insertDepreciationRun(run)
+        ledgerDao.insertAuditLog(
+            AuditLogEntity(
+                id = "aud-${UUID.randomUUID()}",
+                companyId = companyId,
+                actorUserId = verifiedActor.id,
+                action = "run_monthly_depreciation",
+                entityTable = "depreciation_runs",
+                entityId = run.id,
+                summary = "${asset.assetCode} $periodMonth amount=$deprAmount hash=${incomingHash.take(12)}",
+                idempotencyKey = cleanKey,
+                createdAt = nowIso
+            )
+        )
         run
     }
 

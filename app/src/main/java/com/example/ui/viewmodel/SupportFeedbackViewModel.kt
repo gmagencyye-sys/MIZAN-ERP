@@ -58,7 +58,7 @@ class SupportFeedbackViewModel(
     private val _action = MutableStateFlow(ActionState())
 
     val uiState: StateFlow<SupportUiState> = combine(
-        db.rentalAndMonetizationDao().observeFeedbackHistory(),
+        cloudSyncRepository.observeLocalFeedbackHistory(),
         _action
     ) { history, act ->
         SupportUiState(
@@ -177,7 +177,7 @@ class SupportFeedbackViewModel(
                     screenName = screenName
                 )
                 val synced = cloudRes.isSuccess
-                db.rentalAndMonetizationDao().upsertFeedback(
+                cloudSyncRepository.saveLocalFeedback(
                     PendingFeedbackEntity(
                         id = entryId,
                         category = category,
@@ -204,7 +204,7 @@ class SupportFeedbackViewModel(
                 // Local offline user without Firebase Auth -> ZERO Firestore PERMISSION_DENIED errors!
                 // Save locally and hand off seamlessly to WhatsApp or Email with safe diagnostic header.
                 val channel = if (preferredLocalChannel == "email") "email_handoff" else "whatsapp_handoff"
-                db.rentalAndMonetizationDao().upsertFeedback(
+                cloudSyncRepository.saveLocalFeedback(
                     PendingFeedbackEntity(
                         id = entryId,
                         category = category,

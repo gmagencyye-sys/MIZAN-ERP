@@ -26,6 +26,7 @@ import com.example.domain.money.LedgerConstraintException
 import com.example.domain.money.MoneyEngine
 import com.example.domain.money.OperationRequestHashGuard
 import com.example.domain.reports.ReportCalculator
+import com.example.domain.security.MizanPermission
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.time.Instant
@@ -124,6 +125,12 @@ class AdvancedAccountingRepository(
     // --- Journal Drafts Lifecycle ---
 
     suspend fun saveJournalDraft(command: SaveJournalDraftCommand): JournalDraftEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = command.companyId,
+            actorUserId = command.actorUserId,
+            permission = MizanPermission.LEDGER_DRAFT
+        )
         val desc = command.description.trim()
         if (desc.length < 3) {
             throw LedgerConstraintException("22P02", "Draft description must be at least 3 characters.")
@@ -153,7 +160,7 @@ class AdvancedAccountingRepository(
             description = desc,
             status = if (isBalanced) "validated" else "draft",
             postedJournalEntryId = null,
-            createdBy = command.actorUserId,
+            createdBy = verifiedActor.id,
             updatedAt = Instant.now().toString()
         )
         enterpriseDao.upsertJournalDraft(draft)
@@ -176,7 +183,17 @@ class AdvancedAccountingRepository(
         draft
     }
 
-    suspend fun deleteJournalDraft(companyId: String, draftId: String) = db.withTransaction {
+    suspend fun deleteJournalDraft(
+        companyId: String,
+        draftId: String,
+        actorUserId: String
+    ) = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.LEDGER_DRAFT
+        )
         val draft = enterpriseDao.getJournalDraftById(companyId, draftId)
             ?: throw LedgerConstraintException("23503", "Journal draft not found.")
         if (draft.status == "posted") {
@@ -184,6 +201,18 @@ class AdvancedAccountingRepository(
         }
         enterpriseDao.deleteJournalDraftLines(companyId, draftId)
         enterpriseDao.deleteJournalDraft(companyId, draftId)
+        ledgerDao.insertAuditLog(
+            AuditLogEntity(
+                id = "aud-${UUID.randomUUID()}",
+                companyId = companyId,
+                actorUserId = verifiedActor.id,
+                action = "delete_journal_draft",
+                entityTable = "journal_drafts",
+                entityId = draftId,
+                summary = "Deleted draft $draftId (${draft.description.take(40)})",
+                createdAt = Instant.now().toString()
+            )
+        )
     }
 
     suspend fun postJournalDraft(
@@ -191,6 +220,12 @@ class AdvancedAccountingRepository(
         draftId: String,
         actorUserId: String
     ): PostedJournalResult = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.LEDGER_POST
+        )
         val draft = enterpriseDao.getJournalDraftById(companyId, draftId)
             ?: throw LedgerConstraintException("23503", "Journal draft not found.")
         if (draft.status == "posted") {
@@ -212,7 +247,7 @@ class AdvancedAccountingRepository(
                 entryDate = draft.draftDate,
                 description = draft.description,
                 idempotencyKey = "draft-post-$draftId",
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 lines = lines.map {
                     PostingDraftLine(
                         accountId = it.accountId,
@@ -236,7 +271,7 @@ class AdvancedAccountingRepository(
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 action = "post_journal_draft",
                 entityTable = "journal_drafts",
                 entityId = draftId,
@@ -252,12 +287,14 @@ class AdvancedAccountingRepository(
     suspend fun resolveMappedAccountId(
         companyId: String,
         mapKey: String,
-        fallbackAccountId: String? = null
+        expectedCurrencyCode: String? = null
     ): String {
-        val active = enterpriseDao.getActivePostingMap(companyId, mapKey)
-        if (active != null) return active.accountId
-        return fallbackAccountId
-            ?: throw LedgerConstraintException("23503", "Posting map '$mapKey' is not configured for this entity.")
+        return ActorAuthorizationGuard.resolveVerifiedPostingMapAccountId(
+            db = db,
+            companyId = companyId,
+            mapKey = mapKey,
+            expectedCurrencyCode = expectedCurrencyCode
+        )
     }
 
     suspend fun updatePostingMap(
@@ -268,11 +305,18 @@ class AdvancedAccountingRepository(
         descriptionEn: String,
         actorUserId: String
     ): PostingMapEntity = db.withTransaction {
-        val account = ledgerDao.getAccountById(companyId, accountId)
-            ?: throw LedgerConstraintException("23503", "Target GL account not found.")
-        if (!account.isPostable || !account.isActive) {
-            throw LedgerConstraintException("23514", "Posting map target '${account.code}' must be active and postable.")
-        }
+        val verifiedActor = ActorAuthorizationGuard.requireAnyPermission(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permissions = setOf(MizanPermission.SETTINGS_MANAGE, MizanPermission.LEDGER_POST)
+        )
+        val account = ActorAuthorizationGuard.verifyPostableAccount(
+            db = db,
+            companyId = companyId,
+            accountId = accountId,
+            label = "posting map '$mapKey' target"
+        )
         val existing = enterpriseDao.getActivePostingMap(companyId, mapKey)
         val nextVersion = (existing?.version ?: 0) + 1
         val nowIso = Instant.now().toString()
@@ -295,7 +339,7 @@ class AdvancedAccountingRepository(
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 action = "update_posting_map",
                 entityTable = "posting_maps",
                 entityId = created.id,
@@ -371,6 +415,12 @@ class AdvancedAccountingRepository(
         reason: String,
         actorUserId: String
     ): PeriodCloseLogEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.LEDGER_CLOSE_PERIOD
+        )
         val period = ledgerDao.getFiscalPeriod(companyId, periodId)
             ?: throw LedgerConstraintException("23503", "Fiscal period not found.")
         if (period.status != FiscalPeriodStatus.OPEN.dbValue) {
@@ -403,8 +453,8 @@ class AdvancedAccountingRepository(
             subledgerVarianceMinor = totalSubVariance,
             closingJournalEntryId = null,
             reason = reason.trim().ifEmpty { "إقفال دوري للفترة ${period.code}" },
-            actorUserId = actorUserId,
-            approvedByUserId = actorUserId,
+            actorUserId = verifiedActor.id,
+            approvedByUserId = verifiedActor.id,
             createdAt = nowIso
         )
         enterpriseDao.insertPeriodCloseLog(log)
@@ -412,7 +462,7 @@ class AdvancedAccountingRepository(
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 action = "close_period_checklist",
                 entityTable = "fiscal_periods",
                 entityId = periodId,
@@ -430,6 +480,13 @@ class AdvancedAccountingRepository(
         actorUserId: String,
         approverUserId: String
     ): PeriodCloseLogEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireActiveMember(db, companyId, actorUserId)
+        val verifiedApprover = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = approverUserId,
+            permission = MizanPermission.LEDGER_REOPEN_PERIOD
+        )
         val period = ledgerDao.getFiscalPeriod(companyId, periodId)
             ?: throw LedgerConstraintException("23503", "Fiscal period not found.")
         if (period.status == FiscalPeriodStatus.LOCKED.dbValue) {
@@ -449,8 +506,8 @@ class AdvancedAccountingRepository(
             subledgerVarianceMinor = 0L,
             closingJournalEntryId = null,
             reason = reason.trim(),
-            actorUserId = actorUserId,
-            approvedByUserId = approverUserId,
+            actorUserId = verifiedActor.id,
+            approvedByUserId = verifiedApprover.id,
             createdAt = nowIso
         )
         enterpriseDao.insertPeriodCloseLog(log)
@@ -458,7 +515,7 @@ class AdvancedAccountingRepository(
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = approverUserId,
+                actorUserId = verifiedApprover.id,
                 action = "reopen_period_audited",
                 entityTable = "fiscal_periods",
                 entityId = periodId,
@@ -477,10 +534,16 @@ class AdvancedAccountingRepository(
         closeDate: String,
         actorUserId: String
     ): PostedJournalResult = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.LEDGER_CLOSE_PERIOD
+        )
         val company = ledgerDao.getCompanyById(companyId)
             ?: throw LedgerConstraintException("23503", "Company not found.")
         val baseCode = company.baseCurrencyCode
-        val retainedAccountId = resolveMappedAccountId(companyId, PostingMapKeys.RETAINED_EARNINGS)
+        val retainedAccountId = resolveMappedAccountId(companyId, PostingMapKeys.RETAINED_EARNINGS, baseCode)
 
         val accounts = ledgerDao.getAccounts(companyId)
         val postings = ledgerDao.getPostings(companyId)
@@ -537,7 +600,7 @@ class AdvancedAccountingRepository(
                 entryDate = closeDate,
                 description = "قيد إقفال السنة/الفترة المالية وترحيل صافي الربح للأرباح المبقاة",
                 idempotencyKey = "annual-close-$companyId-$fiscalPeriodId-$closeDate",
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 lines = closingLines
             )
         )
@@ -553,8 +616,8 @@ class AdvancedAccountingRepository(
                 subledgerVarianceMinor = 0L,
                 closingJournalEntryId = posted.entry.id,
                 reason = "إقفال الإيرادات والمصروفات إلى الأرباح المبقاة | hash=${closeHash.take(16)}",
-                actorUserId = actorUserId,
-                approvedByUserId = actorUserId,
+                actorUserId = verifiedActor.id,
+                approvedByUserId = verifiedActor.id,
                 createdAt = nowIso
             )
         )
@@ -569,8 +632,15 @@ class AdvancedAccountingRepository(
         asOfDate: String,
         foreignCurrencyCode: String,
         closingRateRaw: String,
-        actorUserId: String
+        actorUserId: String,
+        counterpartyBaseAccountId: String? = null
     ): FxRevaluationRunEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.LEDGER_FX_REVALUE
+        )
         val company = ledgerDao.getCompanyById(companyId)
             ?: throw LedgerConstraintException("23503", "Company not found.")
         val baseCode = company.baseCurrencyCode
@@ -584,10 +654,22 @@ class AdvancedAccountingRepository(
             ?: throw LedgerConstraintException("23503", "Base currency '$baseCode' not found.")
         val closingRate = MoneyEngine.normalizeExchangeRate(closingRateRaw)
 
-        val fxGainLossAccountId = resolveMappedAccountId(companyId, PostingMapKeys.FX_GAIN_LOSS)
-        val fxReserveBaseAccountId = ledgerDao.getAccounts(companyId)
-            .firstOrNull { it.currencyCode == baseCode && it.isPostable && !it.isFxPosition && it.code == "1040" }?.id
-            ?: resolveMappedAccountId(companyId, PostingMapKeys.AR_CONTROL)
+        val fxGainLossAccountId = resolveMappedAccountId(companyId, PostingMapKeys.FX_GAIN_LOSS, baseCode)
+        val fxReserveBaseAccountId = if (!counterpartyBaseAccountId.isNullOrBlank()) {
+            val verifiedBaseAcc = ActorAuthorizationGuard.verifyPostableAccount(
+                db = db,
+                companyId = companyId,
+                accountId = counterpartyBaseAccountId,
+                label = "FX revaluation base counterparty account",
+                expectedCurrencyCode = baseCode
+            )
+            if (verifiedBaseAcc.isFxPosition) {
+                throw LedgerConstraintException("23514", "FX revaluation base counterparty account cannot be an FX position account.")
+            }
+            verifiedBaseAcc.id
+        } else {
+            resolveMappedAccountId(companyId, PostingMapKeys.AR_CONTROL, baseCode)
+        }
 
         val foreignMonetaryAccounts = ledgerDao.getAccounts(companyId).filter {
             it.currencyCode == foreignCurrencyCode && it.isPostable && !it.isFxPosition
@@ -647,7 +729,7 @@ class AdvancedAccountingRepository(
                 entryDate = asOfDate,
                 description = "إعادة تقييم أرصدة $foreignCurrencyCode بسعر إقفال $closingRate (FX-UNREALIZED)",
                 idempotencyKey = "fx-reval-$companyId-$foreignCurrencyCode-$asOfDate-$closingRate",
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 lines = lines
             )
         )
@@ -662,7 +744,7 @@ class AdvancedAccountingRepository(
             closingRate = closingRate,
             netAdjustmentBaseMinor = totalDeltaBase,
             journalEntryId = posted.entry.id,
-            createdBy = actorUserId,
+            createdBy = verifiedActor.id,
             createdAt = nowIso
         )
         enterpriseDao.insertFxRevaluationRun(run)
@@ -670,7 +752,7 @@ class AdvancedAccountingRepository(
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 action = "fx_unrealized_revaluation",
                 entityTable = "fx_revaluation_runs",
                 entityId = run.id,

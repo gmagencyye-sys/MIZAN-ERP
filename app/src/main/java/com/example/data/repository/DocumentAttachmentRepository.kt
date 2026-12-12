@@ -144,7 +144,7 @@ class DocumentAttachmentRepository(private val db: MizanDatabase) {
         caption: String,
         actorUserId: String
     ): DocumentAttachmentEntity = withContext(Dispatchers.IO) {
-        val actor = enterpriseDao.getLocalUserById(companyId, actorUserId)
+        val actor = ActorAuthorizationGuard.requireActiveMember(db, companyId, actorUserId)
         authorizeAttachmentAccess(
             activeCompanyId = companyId,
             attachmentCompanyId = companyId,
@@ -216,7 +216,7 @@ class DocumentAttachmentRepository(private val db: MizanDatabase) {
         attachmentId: String,
         actorUserId: String
     ) = withContext(Dispatchers.IO) {
-        val actor = enterpriseDao.getLocalUserById(companyId, actorUserId)
+        val actor = ActorAuthorizationGuard.requireActiveMember(db, companyId, actorUserId)
         val existing = v7Dao.getAttachmentById(companyId, attachmentId)
             ?: throw LedgerConstraintException("404_ATTACHMENT", "المرفق غير موجود ضمن المنشأة النشطة")
         authorizeAttachmentAccess(

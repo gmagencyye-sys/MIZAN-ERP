@@ -431,7 +431,7 @@ fun QuickCurrencyExchangeScreen(
                                     feeAccountId = feeAccountId.ifBlank { null },
                                     customTargetAmountMinor = if (customTargetAmountText.isBlank()) null else quote.targetAmountMinor,
                                     notes = notesText,
-                                    actorUserId = state.activeUser?.id ?: "usr-owner"
+                                    actorUserId = state.activeActorId
                                 ) {
                                     sourceAmountText = ""
                                     customTargetAmountText = ""

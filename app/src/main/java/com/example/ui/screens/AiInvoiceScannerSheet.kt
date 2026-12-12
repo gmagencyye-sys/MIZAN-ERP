@@ -393,6 +393,7 @@ fun AiInvoiceScannerSheet(
                                             settlementAccountId = settlementAccId.ifBlank { null },
                                             notes = editableNotes,
                                             idempotencyKey = "ai-inv-${UUID.randomUUID().toString().take(10)}",
+                                            actorUserId = state.activeActorId,
                                             lines = listOf(
                                                 InvoiceLineCommand(
                                                     itemId = null,

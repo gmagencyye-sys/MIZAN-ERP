@@ -668,7 +668,8 @@ private fun NewVoucherDialog(
                                     exchangeRate = rate,
                                     amountMinor = minor,
                                     description = desc.ifBlank { strings.voucherTypeLabel(type.dbValue) },
-                                    idempotencyKey = "vch-${UUID.randomUUID().toString().take(10)}"
+                                    idempotencyKey = "vch-${UUID.randomUUID().toString().take(10)}",
+                                    actorUserId = state.activeActorId
                                 )
                             )
                         },

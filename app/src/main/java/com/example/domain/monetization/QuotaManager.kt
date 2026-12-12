@@ -404,6 +404,28 @@ class QuotaManager(
         )
     }
 
+    /**
+     * Persists a cryptographically verified offline ECDSA P-256 license state (AUD-06).
+     */
+    suspend fun saveVerifiedOfflineLicenseState(
+        deviceAccountId: String,
+        planTier: String,
+        expiryDateIso: String,
+        signedActivationCode: String
+    ): LocalLicenseStateEntity {
+        val state = LocalLicenseStateEntity(
+            id = "active_license",
+            deviceAccountId = deviceAccountId.trim(),
+            planTier = planTier.trim(),
+            expiryDateIso = expiryDateIso.trim(),
+            signedActivationCode = signedActivationCode.trim(),
+            verifiedAt = Instant.now().toString(),
+            source = "ecdsa_offline"
+        )
+        db.rentalAndMonetizationDao().upsertLicenseState(state)
+        return state
+    }
+
     suspend fun buildQuotaSnapshot(companyId: String): QuotaSnapshot {
         val lic = getActiveLicenseState()
         val isPaid = lic.planTier != "free" && EcdsaLicenseVerifier.isNotExpired(lic.expiryDateIso)

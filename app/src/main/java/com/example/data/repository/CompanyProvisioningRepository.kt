@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import androidx.room.withTransaction
 import com.example.data.local.MizanDatabase
+import com.example.data.local.entity.AuditLogEntity
 import com.example.data.local.entity.BranchEntity
 import com.example.data.local.entity.CompanyEntity
 import com.example.data.local.entity.CurrencyEntity
@@ -17,6 +18,8 @@ import com.example.data.local.entity.TreasuryAccountEntity
 import com.example.data.local.entity.UnitOfMeasureEntity
 import com.example.data.local.entity.WarehouseEntity
 import com.example.domain.model.PostingMapKeys
+import com.example.domain.money.LedgerConstraintException
+import com.example.domain.security.MizanPermission
 import com.example.domain.security.MizanRole
 import com.example.domain.security.RbacEngine
 import java.time.Instant
@@ -565,23 +568,56 @@ class CompanyProvisioningRepository(
 
     /**
      * Updates business size profile & active modules without deleting any historical accounting data.
+     * Enforces live DB membership + SETTINGS_MANAGE and writes an audit trail (AUD-01 / AUD-06).
      */
-    suspend fun updateCompanyModules(companyId: String, businessSize: BusinessSizeProfile, enabledModulesCsv: String) {
-        val company = db.ledgerDao().getCompanyById(companyId) ?: return
-        db.ledgerDao().updateCompany(
-            company.copy(
-                businessSize = businessSize.dbValue,
-                enabledModulesCsv = enabledModulesCsv
+    suspend fun updateCompanyModules(
+        companyId: String,
+        businessSize: BusinessSizeProfile,
+        enabledModulesCsv: String,
+        actorUserId: String
+    ): CompanyEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.SETTINGS_MANAGE
+        )
+        val company = db.ledgerDao().getCompanyById(companyId)
+            ?: throw LedgerConstraintException("23503", "Company not found.")
+        val updated = company.copy(
+            businessSize = businessSize.dbValue,
+            enabledModulesCsv = enabledModulesCsv
+        )
+        db.ledgerDao().updateCompany(updated)
+        db.ledgerDao().insertAuditLog(
+            AuditLogEntity(
+                id = "aud-${UUID.randomUUID()}",
+                companyId = companyId,
+                actorUserId = verifiedActor.id,
+                action = "update_company_modules",
+                entityTable = "companies",
+                entityId = companyId,
+                summary = "profile=${businessSize.dbValue}, modules=${enabledModulesCsv.take(120)}",
+                createdAt = Instant.now().toString()
             )
         )
+        updated
     }
 
     /**
-     * Ensures pre-existing companies (from v2.0 or Demo) have all 10 Rental & Lease-to-Own
-     * standard accounts (including 5260) and semantic posting maps before posting any rental contract.
+     * Explicit administrative setup helper to provision the 10 Rental & Lease-to-Own
+     * standard accounts and semantic posting maps for pre-existing companies.
+     * Never invoked silently during posting paths (AUD-05); requires live SETTINGS_MANAGE actor (AUD-01).
      */
-    suspend fun ensureRentalAccountsExist(companyId: String) {
-        val company = db.ledgerDao().getCompanyById(companyId) ?: return
+    suspend fun ensureRentalAccountsExist(companyId: String, actorUserId: String) {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.SETTINGS_MANAGE
+        )
+        val company = db.ledgerDao().getCompanyById(companyId)
+            ?: throw LedgerConstraintException("23503", "Company not found.")
         val existingAccounts = db.ledgerDao().getAccounts(companyId)
         val existingByCode = existingAccounts.associateBy { it.code }
         val currencyCode = company.baseCurrencyCode
@@ -654,34 +690,106 @@ class CompanyProvisioningRepository(
                     )
                 }
             }
+            db.ledgerDao().insertAuditLog(
+                AuditLogEntity(
+                    id = "aud-${UUID.randomUUID()}",
+                    companyId = companyId,
+                    actorUserId = verifiedActor.id,
+                    action = "provision_rental_accounts",
+                    entityTable = "posting_maps",
+                    entityId = companyId,
+                    summary = "Provisioned rental chart of accounts and semantic posting maps",
+                    createdAt = nowIso
+                )
+            )
         }
     }
 
-    suspend fun linkCompanyToCloudWorkspace(companyId: String, workspaceId: String) {
-        val company = db.ledgerDao().getCompanyById(companyId) ?: return
-        db.ledgerDao().updateCompany(company.copy(cloudWorkspaceId = workspaceId))
+    suspend fun linkCompanyToCloudWorkspace(
+        companyId: String,
+        workspaceId: String,
+        actorUserId: String
+    ) = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.SETTINGS_MANAGE
+        )
+        val company = db.ledgerDao().getCompanyById(companyId)
+            ?: throw LedgerConstraintException("23503", "Company not found.")
+        val cleanWorkspaceId = workspaceId.trim()
+        if (cleanWorkspaceId.isBlank()) {
+            throw LedgerConstraintException("22P02", "Cloud workspace ID cannot be blank.")
+        }
+        db.ledgerDao().updateCompany(company.copy(cloudWorkspaceId = cleanWorkspaceId))
+        db.ledgerDao().insertAuditLog(
+            AuditLogEntity(
+                id = "aud-${UUID.randomUUID()}",
+                companyId = companyId,
+                actorUserId = verifiedActor.id,
+                action = "link_cloud_workspace",
+                entityTable = "companies",
+                entityId = companyId,
+                summary = "Linked company to cloud workspace $cleanWorkspaceId",
+                createdAt = Instant.now().toString()
+            )
+        )
     }
 
     /**
-     * Archives (soft-removes) a demo company after PIN verification, keeping SQLite append-only triggers 100% intact.
+     * Archives (soft-removes) a demo company after BOTH live DB RBAC authorization (SETTINGS_MANAGE)
+     * AND PIN verification, keeping SQLite append-only triggers 100% intact.
      */
-    suspend fun archiveDemoCompanyWithPin(companyId: String, pin: String): Result<Unit> {
+    suspend fun archiveDemoCompanyWithPin(
+        companyId: String,
+        pin: String,
+        actorUserId: String
+    ): Result<Unit> {
+        val verifiedActor = try {
+            ActorAuthorizationGuard.requireAuthorizedActor(
+                db = db,
+                companyId = companyId,
+                actorUserId = actorUserId,
+                permission = MizanPermission.SETTINGS_MANAGE
+            )
+        } catch (ex: LedgerConstraintException) {
+            return Result.failure(ex)
+        }
         val company = db.ledgerDao().getCompanyById(companyId)
             ?: return Result.failure(IllegalArgumentException("المنشأة غير موجودة"))
         if (!company.isDemo) {
             return Result.failure(IllegalStateException("لا يمكن حذف منشأة حقيقية لحماية سجل الأستاذ غير القابل للتعديل"))
         }
         val localAccount = db.growthDao().getLocalAccount()
-        val ownerUser = db.enterpriseDao().getLocalUsers(companyId).firstOrNull { it.role == MizanRole.OWNER.dbValue }
+        val activeOwners = db.enterpriseDao().getLocalUsers(companyId)
+            .filter { it.role == MizanRole.OWNER.dbValue && it.isActive }
+        val trimmedPin = pin.trim()
         val pinValid = when {
-            localAccount != null && RbacEngine.verifyPin(pin.trim(), localAccount.pinSaltHex, localAccount.pinHashHex) -> true
-            ownerUser != null && RbacEngine.verifyPin(pin.trim(), ownerUser.pinSaltHex, ownerUser.pinHashHex) -> true
+            trimmedPin.isEmpty() -> false
+            RbacEngine.verifyPin(trimmedPin, verifiedActor.pinSaltHex, verifiedActor.pinHashHex) -> true
+            localAccount != null && RbacEngine.verifyPin(trimmedPin, localAccount.pinSaltHex, localAccount.pinHashHex) -> true
+            activeOwners.any { RbacEngine.verifyPin(trimmedPin, it.pinSaltHex, it.pinHashHex) } -> true
             else -> false
         }
         if (!pinValid) {
             return Result.failure(IllegalArgumentException("رمز التحقق (PIN) غير صحيح"))
         }
-        db.ledgerDao().updateCompany(company.copy(isActive = false))
+        db.withTransaction {
+            db.ledgerDao().updateCompany(company.copy(isActive = false))
+            db.ledgerDao().insertAuditLog(
+                AuditLogEntity(
+                    id = "aud-${UUID.randomUUID()}",
+                    companyId = companyId,
+                    actorUserId = verifiedActor.id,
+                    action = "archive_demo_company",
+                    entityTable = "companies",
+                    entityId = companyId,
+                    summary = "Archived demo company ${company.legalNameAr}",
+                    createdAt = Instant.now().toString()
+                )
+            )
+        }
         return Result.success(Unit)
     }
 }

@@ -255,6 +255,9 @@ interface CommercialDao {
     @Query("SELECT * FROM depreciation_runs WHERE companyId = :companyId AND assetId = :assetId AND periodMonth = :month LIMIT 1")
     suspend fun getDepreciationRun(companyId: String, assetId: String, month: String): DepreciationRunEntity?
 
+    @Query("SELECT * FROM depreciation_runs WHERE companyId = :companyId AND idempotencyKey = :key LIMIT 1")
+    suspend fun getDepreciationRunByKey(companyId: String, key: String): DepreciationRunEntity?
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertDepreciationRun(run: DepreciationRunEntity)
 }

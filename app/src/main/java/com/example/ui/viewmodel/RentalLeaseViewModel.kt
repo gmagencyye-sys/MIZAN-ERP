@@ -124,9 +124,9 @@ class RentalLeaseViewModel(
         }
     }
 
-    fun updateAssetStatus(assetId: String, status: String) {
+    fun updateAssetStatus(companyId: String, assetId: String, status: String, actorUserId: String) {
         viewModelScope.launch {
-            runCatching { rentalRepository.updateAssetStatus(assetId, status) }
+            runCatching { rentalRepository.updateAssetStatus(companyId, assetId, status, actorUserId) }
                 .onSuccess { _actionState.value = Triple(false, "تم تحديث حالة الأصل بنجاح", null) }
                 .onFailure { err -> _actionState.value = Triple(false, null, err.localizedMessage) }
         }

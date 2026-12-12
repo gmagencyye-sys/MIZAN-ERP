@@ -167,6 +167,7 @@ class Phase1Batch1WarehouseRoomIntegrationTest {
             ?: accounts.first { it.accountType == "expense" }.id
         val revAccId = db.enterpriseDao().getActivePostingMap(companyId, com.example.domain.model.PostingMapKeys.SALES_REVENUE)?.accountId
             ?: accounts.first { it.accountType == "revenue" }.id
+        val actorId = if (companyId == companyB.company.id) companyB.ownerUser.id else companyA.ownerUser.id
         return commercialRepo.createInventoryItem(
             companyId = companyId,
             sku = sku,
@@ -182,7 +183,8 @@ class Phase1Batch1WarehouseRoomIntegrationTest {
             reorderLevelScaled = 100L,
             inventoryAccountId = invAccId,
             cogsAccountId = cogsAccId,
-            revenueAccountId = revAccId
+            revenueAccountId = revAccId,
+            actorUserId = actorId
         )
     }
 
@@ -202,7 +204,8 @@ class Phase1Batch1WarehouseRoomIntegrationTest {
             ledgerAccountId = db.ledgerDao().getAccounts(companyId).filter { it.isPostable && !it.isArchived }.first {
                 if (type == PartyType.CUSTOMER) it.accountType == "asset"
                 else it.accountType == "liability"
-            }.id
+            }.id,
+            actorUserId = if (companyId == companyB.company.id) companyB.ownerUser.id else companyA.ownerUser.id
         )
 
     // =========================================================================
@@ -427,6 +430,7 @@ class Phase1Batch1WarehouseRoomIntegrationTest {
                 currencyCode = "SAR",
                 exchangeRate = "1.000000",
                 paymentMethod = PaymentMethod.CREDIT,
+                actorUserId = companyA.ownerUser.id,
                 lines = listOf(
                     InvoiceLineCommand(
                         itemId = item.id,
@@ -513,7 +517,8 @@ class Phase1Batch1WarehouseRoomIntegrationTest {
             qtyScaled = 100L,
             unitPriceMinor = 5_000L,
             taxRateBps = 0,
-            firstRunDate = activeDate
+            firstRunDate = activeDate,
+            actorUserId = companyA.ownerUser.id
         )
         assertConstraintAsync("WAREHOUSE_IN_USE") {
             inventoryGovRepo.deleteUnusedWarehouse(companyA.company.id, whRec.id, companyA.ownerUser)
@@ -604,7 +609,14 @@ class Phase1Batch1WarehouseRoomIntegrationTest {
             actorUserId = companyA.ownerUser.id
         )
         val scLine = db.commercialV6Dao().getStockCountLines(companyA.company.id, session.id).first()
-        inventoryGovRepo.updateStockCountLine(companyA.company.id, session.id, scLine.id, 500L, "Found 5 units")
+        inventoryGovRepo.updateStockCountLine(
+            companyId = companyA.company.id,
+            sessionId = session.id,
+            lineId = scLine.id,
+            countedQtyScaled = 500L,
+            note = "Found 5 units",
+            actorUserId = companyA.ownerUser.id
+        )
 
         // Force warehouse inactive directly in DB to simulate a stale open session / bypass
         db.commercialDao().updateWarehouse(wh2.copy(isActive = false))
@@ -637,6 +649,7 @@ class Phase1Batch1WarehouseRoomIntegrationTest {
                     currencyCode = "SAR",
                     exchangeRate = "1.000000",
                     paymentMethod = PaymentMethod.CREDIT,
+                    actorUserId = companyA.ownerUser.id,
                     lines = listOf(InvoiceLineCommand(item.id, wh2.id, "Line", 100L, 15_000L))
                 )
             )
@@ -655,6 +668,7 @@ class Phase1Batch1WarehouseRoomIntegrationTest {
                     paymentMethod = PaymentMethod.CREDIT,
                     settlementAccountId = null,
                     idempotencyKey = "inv-arch-nonstock",
+                    actorUserId = companyA.ownerUser.id,
                     lines = listOf(InvoiceLineCommand(null, wh2.id, "Service line with archived wh", 100L, 10_000L))
                 )
             )
@@ -669,7 +683,8 @@ class Phase1Batch1WarehouseRoomIntegrationTest {
                 qtyDeltaScaled = 100L,
                 unitCostMinor = 10_000L,
                 offsetAccountId = offsetAcc.id,
-                reason = "Test"
+                reason = "Test",
+                actorUserId = companyA.ownerUser.id
             )
         }
         assertConstraintAsync("WAREHOUSE_INACTIVE") {
@@ -679,7 +694,8 @@ class Phase1Batch1WarehouseRoomIntegrationTest {
                 fromWarehouseId = mainWh.id,
                 toWarehouseId = wh2.id,
                 transferDate = activeDate,
-                qtyScaled = 100L
+                qtyScaled = 100L,
+                actorUserId = companyA.ownerUser.id
             )
         }
         assertConstraintAsync("WAREHOUSE_INACTIVE") {
@@ -711,7 +727,8 @@ class Phase1Batch1WarehouseRoomIntegrationTest {
                 qtyScaled = 100L,
                 unitPriceMinor = 10_000L,
                 taxRateBps = 0,
-                firstRunDate = activeDate
+                firstRunDate = activeDate,
+                actorUserId = companyA.ownerUser.id
             )
         }
         // ImportStagingRepository targeting archived warehouse -> must rollback entire import!
@@ -798,7 +815,8 @@ class Phase1Batch1WarehouseRoomIntegrationTest {
                     qtyDeltaScaled = 300L,
                     unitCostMinor = 10_000L,
                     offsetAccountId = offsetAcc.id,
-                    reason = "Concurrent adjustment"
+                    reason = "Concurrent adjustment",
+                    actorUserId = companyA.ownerUser.id
                 )
             }
         }
@@ -851,6 +869,7 @@ class Phase1Batch1WarehouseRoomIntegrationTest {
                 paymentMethod = PaymentMethod.CREDIT,
                 settlementAccountId = null,
                 idempotencyKey = "pinv-e2e-1",
+                actorUserId = companyA.ownerUser.id,
                 lines = listOf(
                     InvoiceLineCommand(
                         itemId = item.id,
@@ -870,7 +889,8 @@ class Phase1Batch1WarehouseRoomIntegrationTest {
             fromWarehouseId = mainWh.id,
             toWarehouseId = wh2.id,
             transferDate = activeDate,
-            qtyScaled = 400L
+            qtyScaled = 400L,
+            actorUserId = companyA.ownerUser.id
         )
         assertEquals(600L, db.commercialDao().getWarehouseStock(companyA.company.id, item.id, mainWh.id)?.qtyScaled)
         assertEquals(400L, db.commercialDao().getWarehouseStock(companyA.company.id, item.id, wh2.id)?.qtyScaled)
@@ -884,7 +904,14 @@ class Phase1Batch1WarehouseRoomIntegrationTest {
             actorUserId = companyA.ownerUser.id
         )
         val line = db.commercialV6Dao().getStockCountLines(companyA.company.id, session.id).first()
-        inventoryGovRepo.updateStockCountLine(companyA.company.id, session.id, line.id, 500L, "Extra unit")
+        inventoryGovRepo.updateStockCountLine(
+            companyId = companyA.company.id,
+            sessionId = session.id,
+            lineId = line.id,
+            countedQtyScaled = 500L,
+            note = "Extra unit",
+            actorUserId = companyA.ownerUser.id
+        )
         val postedSession = inventoryGovRepo.submitStockCountForApproval(
             companyId = companyA.company.id,
             sessionId = session.id,

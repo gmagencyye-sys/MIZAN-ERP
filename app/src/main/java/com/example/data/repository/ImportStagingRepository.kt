@@ -255,16 +255,27 @@ class ImportStagingRepository(private val db: MizanDatabase) {
         actorUserId: String,
         targetWarehouseId: String? = null
     ): ImportCommitSummary = db.withTransaction {
-        val accounts = ledgerDao.getAccounts(companyId)
-        val invAccId = enterpriseDao.getActivePostingMap(companyId, PostingMapKeys.INVENTORY_ASSET)?.accountId
-            ?: accounts.firstOrNull { it.code == "1200" || it.accountType == "asset" }?.id
-            ?: throw LedgerConstraintException("23503", "لم يتم العثور على حساب المخزون الافتراضي")
-        val cogsAccId = enterpriseDao.getActivePostingMap(companyId, PostingMapKeys.COGS_EXPENSE)?.accountId
-            ?: accounts.firstOrNull { it.code == "5100" || it.accountType == "expense" }?.id
-            ?: invAccId
-        val revAccId = enterpriseDao.getActivePostingMap(companyId, PostingMapKeys.SALES_REVENUE)?.accountId
-            ?: accounts.firstOrNull { it.code == "4100" || it.accountType == "revenue" }?.id
-            ?: invAccId
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = com.example.domain.security.MizanPermission.INVENTORY_MANAGE
+        )
+        val invAccId = ActorAuthorizationGuard.resolveVerifiedPostingMapAccountId(
+            db = db,
+            companyId = companyId,
+            mapKey = PostingMapKeys.INVENTORY_ASSET
+        )
+        val cogsAccId = ActorAuthorizationGuard.resolveVerifiedPostingMapAccountId(
+            db = db,
+            companyId = companyId,
+            mapKey = PostingMapKeys.COGS_EXPENSE
+        )
+        val revAccId = ActorAuthorizationGuard.resolveVerifiedPostingMapAccountId(
+            db = db,
+            companyId = companyId,
+            mapKey = PostingMapKeys.SALES_REVENUE
+        )
         val hasOpeningStock = candidates.any {
             it.status == StagedRowStatus.VALID_NEW && it.openingQtyScaled > 0L
         }
@@ -354,7 +365,7 @@ class ImportStagingRepository(private val db: MizanDatabase) {
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 action = "import_inventory_items",
                 entityTable = "inventory_items",
                 entityId = companyId,
@@ -371,13 +382,25 @@ class ImportStagingRepository(private val db: MizanDatabase) {
         updateDuplicates: Boolean,
         actorUserId: String
     ): ImportCommitSummary = db.withTransaction {
-        val accounts = ledgerDao.getAccounts(companyId)
-        val arAccId = enterpriseDao.getActivePostingMap(companyId, PostingMapKeys.AR_CONTROL)?.accountId
-            ?: accounts.firstOrNull { it.code == "1120" || it.accountType == "asset" }?.id
-            ?: throw LedgerConstraintException("23503", "لم يتم العثور على حساب الذمم المدينة الافتراضي")
-        val apAccId = enterpriseDao.getActivePostingMap(companyId, PostingMapKeys.AP_CONTROL)?.accountId
-            ?: accounts.firstOrNull { it.code == "2110" || it.accountType == "liability" }?.id
-            ?: arAccId
+        val verifiedActor = ActorAuthorizationGuard.requireAnyPermission(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permissions = setOf(
+                com.example.domain.security.MizanPermission.COMMERCIAL_INVOICE,
+                com.example.domain.security.MizanPermission.LEDGER_POST
+            )
+        )
+        val arAccId = ActorAuthorizationGuard.resolveVerifiedPostingMapAccountId(
+            db = db,
+            companyId = companyId,
+            mapKey = PostingMapKeys.AR_CONTROL
+        )
+        val apAccId = ActorAuthorizationGuard.resolveVerifiedPostingMapAccountId(
+            db = db,
+            companyId = companyId,
+            mapKey = PostingMapKeys.AP_CONTROL
+        )
 
         var inserted = 0
         var updated = 0
@@ -436,7 +459,7 @@ class ImportStagingRepository(private val db: MizanDatabase) {
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 action = "import_parties",
                 entityTable = "parties",
                 entityId = companyId,

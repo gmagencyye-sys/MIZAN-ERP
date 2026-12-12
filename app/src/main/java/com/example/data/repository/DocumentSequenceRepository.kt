@@ -214,11 +214,12 @@ class DocumentSequenceRepository(
         docNumber: String,
         reason: String
     ) {
+        val verifiedActor = ActorAuthorizationGuard.requireActiveMember(db, companyId, actorUserId)
         ledgerDao.insertAuditLog(
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 action = "near_duplicate_override",
                 entityTable = entityTable,
                 entityId = entityId,

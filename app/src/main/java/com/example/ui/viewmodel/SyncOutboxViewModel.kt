@@ -33,6 +33,7 @@ class SyncOutboxViewModel(
 ) : ViewModel() {
 
     private val companyIdFlow = MutableStateFlow("")
+    private val actorUserIdFlow = MutableStateFlow("")
     private val contextFlagsFlow = MutableStateFlow(Triple(false, false, false)) // isDemo, isCloudSignedIn, hasCloudWorkspace
     private val _uiState = MutableStateFlow(SyncOutboxUiState())
     val uiState: StateFlow<SyncOutboxUiState> = _uiState.asStateFlow()
@@ -75,9 +76,11 @@ class SyncOutboxViewModel(
         companyId: String,
         isDemo: Boolean,
         isCloudSignedIn: Boolean,
-        hasCloudWorkspace: Boolean
+        hasCloudWorkspace: Boolean,
+        actorUserId: String = ""
     ) {
         val companyChanged = companyIdFlow.value != companyId
+        actorUserIdFlow.value = actorUserId
         contextFlagsFlow.value = Triple(isDemo, isCloudSignedIn, hasCloudWorkspace)
         if (companyChanged) {
             companyIdFlow.value = companyId
@@ -100,7 +103,7 @@ class SyncOutboxViewModel(
         if (cid.isBlank() || _uiState.value.isSyncing) return
         viewModelScope.launch {
             _uiState.update { it.copy(isSyncing = true, statusMessage = null, errorMessage = null) }
-            repository.flushNow(cid)
+            repository.flushNow(cid, actorUserIdFlow.value)
                 .onSuccess { msg ->
                     _uiState.update {
                         it.copy(
@@ -126,7 +129,10 @@ class SyncOutboxViewModel(
         val cid = companyIdFlow.value
         if (cid.isBlank()) return
         viewModelScope.launch {
-            runCatching { repository.clearSyncedHistory(cid) }
+            runCatching { repository.clearSyncedHistory(cid, actorUserIdFlow.value) }
+                .onFailure { ex ->
+                    _uiState.update { it.copy(errorMessage = ex.localizedMessage) }
+                }
         }
     }
 

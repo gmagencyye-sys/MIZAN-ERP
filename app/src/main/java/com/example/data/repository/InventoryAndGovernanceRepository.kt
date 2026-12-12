@@ -80,8 +80,14 @@ class InventoryAndGovernanceRepository(
         packFactorScaled: Long = 100L,
         uomLabelAr: String = "وحدة",
         isPrimary: Boolean = false,
-        actorUserId: String = "owner"
+        actorUserId: String
     ): ItemBarcodeEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.INVENTORY_MANAGE
+        )
         val clean = barcode.trim()
         if (clean.isEmpty()) {
             throw LedgerConstraintException("23514", "Barcode cannot be empty.")
@@ -112,7 +118,7 @@ class InventoryAndGovernanceRepository(
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 action = "add_item_barcode",
                 entityTable = "item_barcodes",
                 entityId = entity.id,
@@ -126,14 +132,20 @@ class InventoryAndGovernanceRepository(
     suspend fun deleteItemBarcode(
         companyId: String,
         barcodeId: String,
-        actorUserId: String = "owner"
+        actorUserId: String
     ) = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.INVENTORY_MANAGE
+        )
         v6Dao.deleteItemBarcode(companyId, barcodeId)
         ledgerDao.insertAuditLog(
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 action = "delete_item_barcode",
                 entityTable = "item_barcodes",
                 entityId = barcodeId,
@@ -180,8 +192,14 @@ class InventoryAndGovernanceRepository(
         currencyCode: String,
         unitPriceMinor: Long,
         minQtyScaled: Long = 100L,
-        actorUserId: String = "owner"
+        actorUserId: String
     ): ItemPriceTierEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.INVENTORY_MANAGE
+        )
         if (unitPriceMinor < 0L || minQtyScaled <= 0L) {
             throw LedgerConstraintException("23514", "Price must be >= 0 and minimum quantity > 0.")
         }
@@ -211,7 +229,7 @@ class InventoryAndGovernanceRepository(
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 action = "save_item_price_tier",
                 entityTable = "item_price_tiers",
                 entityId = entity.id,
@@ -225,14 +243,20 @@ class InventoryAndGovernanceRepository(
     suspend fun deleteItemPriceTier(
         companyId: String,
         tierId: String,
-        actorUserId: String = "owner"
+        actorUserId: String
     ) = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.INVENTORY_MANAGE
+        )
         v6Dao.deleteItemPriceTier(companyId, tierId)
         ledgerDao.insertAuditLog(
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 action = "delete_item_price_tier",
                 entityTable = "item_price_tiers",
                 entityId = tierId,
@@ -277,9 +301,15 @@ class InventoryAndGovernanceRepository(
         fiscalPeriodId: String,
         countDate: String,
         notes: String = "",
-        actorUserId: String = "owner",
+        actorUserId: String,
         branchId: String? = null
     ): StockCountSessionEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.INVENTORY_MANAGE
+        )
         val warehouse = commercialDao.getWarehouseById(companyId, warehouseId)
             ?: throw LedgerConstraintException("23503", "Warehouse not found.")
         WarehouseManagementRules.ensureWarehouseActiveForPosting(warehouse, "stock count session")
@@ -313,7 +343,7 @@ class InventoryAndGovernanceRepository(
             varianceItemsCount = 0,
             netVarianceValueMinor = 0L,
             notes = notes.trim(),
-            createdBy = actorUserId,
+            createdBy = verifiedActor.id,
             createdAt = nowIso
         )
         v6Dao.insertStockCountSession(session)
@@ -341,7 +371,7 @@ class InventoryAndGovernanceRepository(
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 action = "create_stock_count",
                 entityTable = "stock_count_sessions",
                 entityId = session.id,
@@ -357,8 +387,15 @@ class InventoryAndGovernanceRepository(
         sessionId: String,
         lineId: String,
         countedQtyScaled: Long,
-        note: String = ""
+        note: String = "",
+        actorUserId: String
     ): StockCountLineEntity = db.withTransaction {
+        ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.INVENTORY_MANAGE
+        )
         if (countedQtyScaled < 0L) {
             throw LedgerConstraintException("23514", "Counted quantity cannot be negative.")
         }
@@ -397,6 +434,12 @@ class InventoryAndGovernanceRepository(
         actorUserId: String,
         requireApproval: Boolean = true
     ): StockCountSessionEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.INVENTORY_MANAGE
+        )
         val session = v6Dao.getStockCountSessionById(companyId, sessionId)
             ?: throw LedgerConstraintException("23503", "Stock count session not found.")
         if (session.status != "counting" && session.status != "draft") {
@@ -419,7 +462,7 @@ class InventoryAndGovernanceRepository(
                     varianceItemsCount = varCount
                 )
             )
-            return@withTransaction postApprovedStockCountInternal(companyId, sessionId, actorUserId)
+            return@withTransaction postApprovedStockCountInternal(companyId, sessionId, verifiedActor.id)
         }
 
         val stockCountHash = OperationRequestHashGuard.hashStockCount(
@@ -441,7 +484,7 @@ class InventoryAndGovernanceRepository(
                 amountMinor = kotlin.math.abs(totalVarValue),
                 currencyCode = company.baseCurrencyCode,
                 payloadHash = stockCountHash,
-                requestedBy = actorUserId,
+                requestedBy = verifiedActor.id,
                 requestedAt = nowIso,
                 status = "pending"
             )
@@ -461,6 +504,7 @@ class InventoryAndGovernanceRepository(
         sessionId: String,
         approverUserId: String
     ): StockCountSessionEntity {
+        val verifiedApprover = ActorAuthorizationGuard.requireActiveMember(db, companyId, approverUserId)
         val session = v6Dao.getStockCountSessionById(companyId, sessionId)
             ?: throw LedgerConstraintException("23503", "Stock count session not found.")
         if (session.status == "posted") return session
@@ -489,7 +533,7 @@ class InventoryAndGovernanceRepository(
         if (varianceLines.isEmpty()) {
             val done = session.copy(
                 status = "posted",
-                approvedBy = approverUserId,
+                approvedBy = verifiedApprover.id,
                 postedAt = nowIso
             )
             v6Dao.updateStockCountSession(done)
@@ -497,7 +541,7 @@ class InventoryAndGovernanceRepository(
                 AuditLogEntity(
                     id = "aud-${UUID.randomUUID()}",
                     companyId = companyId,
-                    actorUserId = approverUserId,
+                    actorUserId = verifiedApprover.id,
                     action = "post_stock_count",
                     entityTable = "stock_count_sessions",
                     entityId = session.id,
@@ -701,19 +745,12 @@ class InventoryAndGovernanceRepository(
     private suspend fun requireAuthorizedCoaActor(
         companyId: String,
         actorUserId: String
-    ): LocalUserEntity {
-        val cleanActorId = actorUserId.trim()
-        if (cleanActorId.isEmpty()) {
-            throw LedgerConstraintException("403_RBAC", "Active actorUserId is required for Chart of Accounts governance.")
-        }
-        val persistedMember = enterpriseDao.getLocalUserById(companyId, cleanActorId)
-            ?: throw LedgerConstraintException(
-                "403_RBAC",
-                "Access denied: user '$cleanActorId' is not an active member of company '$companyId'."
-            )
-        RbacEngine.requirePermission(persistedMember, MizanPermission.LEDGER_POST)
-        return persistedMember
-    }
+    ): LocalUserEntity = ActorAuthorizationGuard.requireAuthorizedActor(
+        db = db,
+        companyId = companyId,
+        actorUserId = actorUserId,
+        permission = MizanPermission.LEDGER_POST
+    )
 
     // --- Chart of Accounts Tree & Archive Governance ---
 

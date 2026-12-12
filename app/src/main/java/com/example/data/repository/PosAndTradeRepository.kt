@@ -28,6 +28,8 @@ import com.example.domain.model.PostingMapKeys
 import com.example.domain.model.TradeOrderType
 import com.example.domain.money.LedgerConstraintException
 import com.example.domain.money.MoneyEngine
+import com.example.domain.money.OperationRequestHashGuard
+import com.example.domain.security.MizanPermission
 import kotlinx.coroutines.flow.Flow
 import java.math.BigInteger
 import java.time.Instant
@@ -80,6 +82,12 @@ class PosAndTradeRepository(
         openingFloatMinor: Long,
         actorUserId: String
     ): CashSessionEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.POS_OPERATE
+        )
         if (openingFloatMinor < 0L) {
             throw LedgerConstraintException("23514", "Opening float cannot be negative.")
         }
@@ -89,6 +97,9 @@ class PosAndTradeRepository(
         }
         val treasury = commercialDao.getTreasuryAccountById(companyId, treasuryAccountId)
             ?: throw LedgerConstraintException("23503", "Treasury cashbox not found.")
+        if (!treasury.isActive) {
+            throw LedgerConstraintException("42501", "Treasury cashbox '${treasury.nameAr}' is inactive.")
+        }
         val seq = enterpriseDao.countCashSessions(companyId) + 1
         val nowIso = Instant.now().toString()
         val session = CashSessionEntity(
@@ -97,7 +108,7 @@ class PosAndTradeRepository(
             sessionNumber = "POS-SHF-${seq.toString().padStart(4, '0')}",
             treasuryAccountId = treasury.id,
             currencyCode = treasury.currencyCode,
-            openedByUserId = actorUserId,
+            openedByUserId = verifiedActor.id,
             openedAt = nowIso,
             openingFloatMinor = openingFloatMinor,
             expectedCashMinor = openingFloatMinor,
@@ -108,7 +119,7 @@ class PosAndTradeRepository(
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 action = "open_cash_session",
                 entityTable = "cash_sessions",
                 entityId = session.id,
@@ -120,6 +131,12 @@ class PosAndTradeRepository(
     }
 
     suspend fun checkoutPosSale(command: PosCheckoutCommand): PosCheckoutResult = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = command.companyId,
+            actorUserId = command.actorUserId,
+            permission = MizanPermission.POS_OPERATE
+        )
         if (command.lines.isEmpty()) {
             throw LedgerConstraintException("23514", "POS cart cannot be empty.")
         }
@@ -130,6 +147,9 @@ class PosAndTradeRepository(
         }
         val treasury = commercialDao.getTreasuryAccountById(command.companyId, session.treasuryAccountId)
             ?: throw LedgerConstraintException("23503", "Session cashbox account not found.")
+        if (!treasury.isActive) {
+            throw LedgerConstraintException("42501", "Session cashbox '${treasury.nameAr}' is inactive.")
+        }
 
         val invoiceLinesCmd = command.lines.map { l ->
             InvoiceLineCommand(
@@ -183,7 +203,7 @@ class PosAndTradeRepository(
             PaymentMethod.CREDIT -> null
         }
 
-        val invoice = commercialRepository.postInvoice(
+        val invoice = commercialRepository.postInvoiceInternal(
             PostInvoiceCommand(
                 companyId = command.companyId,
                 invoiceType = InvoiceType.SALES,
@@ -197,7 +217,7 @@ class PosAndTradeRepository(
                 settlementAccountId = settlementAccountId,
                 notes = "POS ${session.sessionNumber} — ${command.notes}".trim(),
                 idempotencyKey = command.idempotencyKey,
-                actorUserId = command.actorUserId,
+                actorUserId = verifiedActor.id,
                 lines = invoiceLinesCmd,
                 branchId = command.branchId,
                 paymentSplits = splits,
@@ -248,6 +268,12 @@ class PosAndTradeRepository(
         notes: String,
         actorUserId: String
     ): CashSessionEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.POS_CLOSE_SESSION
+        )
         val session = enterpriseDao.getCashSessionById(companyId, sessionId)
             ?: throw LedgerConstraintException("23503", "Cash session not found.")
         if (session.status == "closed") {
@@ -264,7 +290,8 @@ class PosAndTradeRepository(
         if (variance != 0L) {
             val varianceAccId = advancedAccountingRepository.resolveMappedAccountId(
                 companyId = companyId,
-                mapKey = PostingMapKeys.CASH_VARIANCE
+                mapKey = PostingMapKeys.CASH_VARIANCE,
+                expectedCurrencyCode = session.currencyCode
             )
             // variance > 0 -> overage (DR Cashbox, CR Cash Variance); variance < 0 -> shortage (DR Cash Variance, CR Cashbox)
             val lines = listOf(
@@ -290,7 +317,7 @@ class PosAndTradeRepository(
                     entryDate = closeDate,
                     description = "تسوية فروق جرد جلسة الصندوق ${session.sessionNumber} (CASH-VARIANCE)",
                     idempotencyKey = "cash-var-${session.id}",
-                    actorUserId = actorUserId,
+                    actorUserId = verifiedActor.id,
                     lines = lines
                 )
             ).entry.id
@@ -301,7 +328,7 @@ class PosAndTradeRepository(
             countedCashMinor = countedCashMinor,
             varianceMinor = variance,
             status = "closed",
-            closedByUserId = actorUserId,
+            closedByUserId = verifiedActor.id,
             closedAt = nowIso,
             varianceJournalEntryId = varianceEntryId,
             notes = notes.trim()
@@ -311,7 +338,7 @@ class PosAndTradeRepository(
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 action = "close_cash_session",
                 entityTable = "cash_sessions",
                 entityId = closed.id,
@@ -325,6 +352,12 @@ class PosAndTradeRepository(
     // --- Full Trade Lifecycle (M08/M09/M14/M15) ---
 
     suspend fun createTradeOrder(command: CreateTradeOrderCommand): TradeOrderEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = command.companyId,
+            actorUserId = command.actorUserId,
+            permission = MizanPermission.COMMERCIAL_ORDER
+        )
         if (command.lines.isEmpty()) {
             throw LedgerConstraintException("23514", "Order requires at least one line.")
         }
@@ -405,7 +438,7 @@ class PosAndTradeRepository(
             totalMinor = grandTotal,
             status = if (command.orderType == TradeOrderType.GOODS_RECEIPT) "received" else "confirmed",
             notes = command.notes.trim(),
-            createdBy = command.actorUserId,
+            createdBy = verifiedActor.id,
             createdAt = nowIso
         )
         enterpriseDao.insertTradeOrder(order)
@@ -419,6 +452,12 @@ class PosAndTradeRepository(
         orderDate: String,
         actorUserId: String
     ): TradeOrderEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.COMMERCIAL_ORDER
+        )
         val quote = enterpriseDao.getTradeOrderById(companyId, quotationId)
             ?: throw LedgerConstraintException("23503", "Quotation not found.")
         if (quote.orderType != TradeOrderType.QUOTATION.dbValue || quote.status == "converted") {
@@ -436,7 +475,7 @@ class PosAndTradeRepository(
                 currencyCode = quote.currencyCode,
                 exchangeRate = quote.exchangeRate,
                 notes = "محوّل من عرض السعر ${quote.orderNumber}",
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 lines = lines.map {
                     com.example.domain.model.TradeOrderLineCommand(
                         itemId = it.itemId,
@@ -465,6 +504,12 @@ class PosAndTradeRepository(
         settlementAccountId: String?,
         actorUserId: String
     ): InvoiceEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.COMMERCIAL_INVOICE
+        )
         val order = enterpriseDao.getTradeOrderById(companyId, orderId)
             ?: throw LedgerConstraintException("23503", "Trade order not found.")
         if (order.status == "converted" && order.convertedInvoiceId != null) {
@@ -493,7 +538,7 @@ class PosAndTradeRepository(
         }
 
         val lines = enterpriseDao.getTradeOrderLines(companyId, orderId)
-        val invoice = commercialRepository.postInvoice(
+        val invoice = commercialRepository.postInvoiceInternal(
             PostInvoiceCommand(
                 companyId = companyId,
                 invoiceType = invoiceType,
@@ -507,7 +552,7 @@ class PosAndTradeRepository(
                 settlementAccountId = settlementAccountId,
                 notes = "محوّلة من ${order.orderNumber}",
                 idempotencyKey = "conv-ord-${order.id}",
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 lines = lines.map {
                     InvoiceLineCommand(
                         itemId = it.itemId,
@@ -540,6 +585,13 @@ class PosAndTradeRepository(
         requireApproval: Boolean = true,
         idempotencyKey: String = "cdn-${UUID.randomUUID().toString().take(10)}"
     ): CreditDebitNoteEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.COMMERCIAL_CREDIT_NOTE
+        )
+        val cleanKey = OperationRequestHashGuard.requireValidIdempotencyKey("submitCreditDebitNote", idempotencyKey)
         val requestHash = MoneyEngine.computeCanonicalCommercialHash(
             documentKind = "credit_debit_note",
             companyId = companyId,
@@ -553,14 +605,14 @@ class PosAndTradeRepository(
                 reason.trim()
             )
         )
-        val existingByKey = v6Dao.getCreditDebitNoteByKey(companyId, idempotencyKey)
+        val existingByKey = v6Dao.getCreditDebitNoteByKey(companyId, cleanKey)
         if (existingByKey != null) {
-            if (existingByKey.requestHash.isNotEmpty() && existingByKey.requestHash != requestHash) {
-                throw LedgerConstraintException(
-                    "IDEMPOTENCY_CONFLICT",
-                    "Idempotency key '$idempotencyKey' was already used with a different credit/debit note payload."
-                )
-            }
+            OperationRequestHashGuard.verifyNoConflict(
+                operationName = "submitCreditDebitNote",
+                idempotencyKey = cleanKey,
+                existingHash = existingByKey.requestHash,
+                incomingHash = requestHash
+            )
             return@withTransaction existingByKey
         }
         if (subtotalMinor <= 0L) {
@@ -603,7 +655,7 @@ class PosAndTradeRepository(
                     amountMinor = totalMinor,
                     currencyCode = invoice.currencyCode,
                     payloadHash = requestHash,
-                    requestedBy = actorUserId,
+                    requestedBy = verifiedActor.id,
                     requestedAt = nowIso,
                     status = "pending"
                 )
@@ -628,14 +680,14 @@ class PosAndTradeRepository(
             reason = reason.trim().ifEmpty { "تسوية فاتورة ${invoice.invoiceNumber}" },
             status = if (requireApproval) "pending_approval" else "posted",
             approvalRequestId = approvalId,
-            createdBy = actorUserId,
+            createdBy = verifiedActor.id,
             createdAt = nowIso,
             requestHash = requestHash,
-            idempotencyKey = idempotencyKey
+            idempotencyKey = cleanKey
         )
         enterpriseDao.insertCreditDebitNote(note)
         if (!requireApproval) {
-            return@withTransaction postApprovedCreditDebitNoteInternal(companyId, note.id, actorUserId)
+            return@withTransaction postApprovedCreditDebitNoteInternal(companyId, note.id, verifiedActor.id)
         }
         note
     }
@@ -645,10 +697,12 @@ class PosAndTradeRepository(
         noteId: String,
         approverUserId: String
     ): CreditDebitNoteEntity {
+        val verifiedApprover = ActorAuthorizationGuard.requireActiveMember(db, companyId, approverUserId)
         val note = enterpriseDao.getCreditDebitNoteById(companyId, noteId)
             ?: throw LedgerConstraintException("23503", "Credit/Debit note not found.")
         val party = commercialDao.getPartyById(companyId, note.partyId)
             ?: throw LedgerConstraintException("23503", "Party not found.")
+        ActorAuthorizationGuard.verifyPostableAccount(db, companyId, party.ledgerAccountId, "party ledger account")
         val vatAccId = advancedAccountingRepository.resolveMappedAccountId(companyId, PostingMapKeys.VAT_PAYABLE)
         val lines = mutableListOf<PostingDraftLine>()
 
@@ -675,7 +729,7 @@ class PosAndTradeRepository(
                 entryDate = note.issueDate,
                 description = "${note.noteNumber}: ${note.reason}",
                 idempotencyKey = "je-cdn-${note.id}",
-                actorUserId = approverUserId,
+                actorUserId = verifiedApprover.id,
                 lines = lines
             )
         )
@@ -693,8 +747,15 @@ class PosAndTradeRepository(
         nameEn: String,
         baseUomCode: String,
         numerator: Long,
-        denominator: Long
+        denominator: Long,
+        actorUserId: String
     ): UnitOfMeasureEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.INVENTORY_MANAGE
+        )
         if (numerator <= 0L || denominator <= 0L) {
             throw LedgerConstraintException("23514", "UoM rational conversion numerator and denominator must be > 0.")
         }
@@ -709,6 +770,18 @@ class PosAndTradeRepository(
             isActive = true
         )
         enterpriseDao.upsertUnitOfMeasure(uom)
+        ledgerDao.insertAuditLog(
+            AuditLogEntity(
+                id = "aud-${UUID.randomUUID()}",
+                companyId = companyId,
+                actorUserId = verifiedActor.id,
+                action = "save_unit_of_measure",
+                entityTable = "units_of_measure",
+                entityId = uom.code,
+                summary = "${uom.code} (${uom.numerator}/${uom.denominator} ${uom.baseUomCode})",
+                createdAt = Instant.now().toString()
+            )
+        )
         uom
     }
 
@@ -723,6 +796,12 @@ class PosAndTradeRepository(
         cashOrBankAccountId: String,
         actorUserId: String
     ): FixedAssetEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.ASSETS_DISPOSE
+        )
         val asset = commercialDao.getFixedAssetById(companyId, assetId)
             ?: throw LedgerConstraintException("23503", "Fixed asset not found.")
         if (asset.status == "disposed") {
@@ -731,10 +810,16 @@ class PosAndTradeRepository(
         if (proceedsMinor < 0L) {
             throw LedgerConstraintException("23514", "Disposal proceeds cannot be negative.")
         }
+        if (proceedsMinor > 0L) {
+            ActorAuthorizationGuard.verifyPostableAccount(db, companyId, cashOrBankAccountId, "disposal proceeds account", asset.currencyCode)
+        }
+        ActorAuthorizationGuard.verifyPostableAccount(db, companyId, asset.accumDeprAccountId, "accumulated depreciation account", asset.currencyCode)
+        ActorAuthorizationGuard.verifyPostableAccount(db, companyId, asset.assetAccountId, "fixed asset account", asset.currencyCode)
 
         val gainLossAccountId = advancedAccountingRepository.resolveMappedAccountId(
             companyId = companyId,
-            mapKey = PostingMapKeys.ASSET_DISPOSAL_GAIN_LOSS
+            mapKey = PostingMapKeys.ASSET_DISPOSAL_GAIN_LOSS,
+            expectedCurrencyCode = asset.currencyCode
         )
         val netBookValue = MoneyEngine.safeAdd(asset.acquisitionCostMinor, MoneyEngine.safeNegate(asset.accumulatedDepreciationMinor))
         val gainOrLoss = MoneyEngine.safeAdd(proceedsMinor, MoneyEngine.safeNegate(netBookValue))
@@ -767,7 +852,7 @@ class PosAndTradeRepository(
                 entryDate = disposalDate,
                 description = "استبعاد الأصل الثابت ${asset.assetCode} — ${asset.nameAr} (${if (gainOrLoss >= 0L) "ASSET-GAIN" else "ASSET-LOSS"})",
                 idempotencyKey = "fa-dispose-${asset.id}",
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 lines = lines
             )
         )
@@ -778,6 +863,18 @@ class PosAndTradeRepository(
             disposalProceedsMinor = proceedsMinor
         )
         commercialDao.updateFixedAsset(disposed)
+        ledgerDao.insertAuditLog(
+            AuditLogEntity(
+                id = "aud-${UUID.randomUUID()}",
+                companyId = companyId,
+                actorUserId = verifiedActor.id,
+                action = "dispose_fixed_asset",
+                entityTable = "fixed_assets",
+                entityId = disposed.id,
+                summary = "${disposed.assetCode} disposed (proceeds=$proceedsMinor, gainLoss=$gainOrLoss)",
+                createdAt = Instant.now().toString()
+            )
+        )
         disposed
     }
 

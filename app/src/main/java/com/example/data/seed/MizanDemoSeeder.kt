@@ -311,11 +311,11 @@ class MizanDemoSeeder(
             TreasuryAccountEntity("trs-b-cash", companyB, "cashbox", "الصندوق الرئيسي (ريال سعودي)", "Main Cashbox (SAR)", "", "CASH-B-01", "SAR", "acc-b-1010")
         ).forEach { commercialDao.insertTreasuryAccount(it) }
 
-        posAndTradeRepository.saveUnitOfMeasure(companyA, "EA", "قطعة", "Each", "EA", 1L, 1L)
-        posAndTradeRepository.saveUnitOfMeasure(companyA, "BOX", "صندوق (12 قطعة)", "Box (12 EA)", "EA", 12L, 1L)
-        posAndTradeRepository.saveUnitOfMeasure(companyA, "CTN", "كرتون (24 قطعة)", "Carton (24 EA)", "EA", 24L, 1L)
-        posAndTradeRepository.saveUnitOfMeasure(companyA, "KG", "كيلوجرام", "Kilogram", "KG", 1L, 1L)
-        posAndTradeRepository.saveUnitOfMeasure(companyA, "G", "جرام (1/1000 كجم)", "Gram (1/1000 KG)", "KG", 1L, 1000L)
+        posAndTradeRepository.saveUnitOfMeasure(companyA, "EA", "قطعة", "Each", "EA", 1L, 1L, AppPreferencesState.DEFAULT_OWNER_USER_ID)
+        posAndTradeRepository.saveUnitOfMeasure(companyA, "BOX", "صندوق (12 قطعة)", "Box (12 EA)", "EA", 12L, 1L, AppPreferencesState.DEFAULT_OWNER_USER_ID)
+        posAndTradeRepository.saveUnitOfMeasure(companyA, "CTN", "كرتون (24 قطعة)", "Carton (24 EA)", "EA", 24L, 1L, AppPreferencesState.DEFAULT_OWNER_USER_ID)
+        posAndTradeRepository.saveUnitOfMeasure(companyA, "KG", "كيلوجرام", "Kilogram", "KG", 1L, 1L, AppPreferencesState.DEFAULT_OWNER_USER_ID)
+        posAndTradeRepository.saveUnitOfMeasure(companyA, "G", "جرام (1/1000 كجم)", "Gram (1/1000 KG)", "KG", 1L, 1000L, AppPreferencesState.DEFAULT_OWNER_USER_ID)
 
         // 9. Seed Core Multi-Currency Journal Entries (Company A)
         ledgerRepository.postJournalEntry(
@@ -401,7 +401,8 @@ class MizanDemoSeeder(
             address = "صنعاء — شارع الزبيري",
             currencyCode = "YER",
             creditLimitMinor = 1_500_000_000L,
-            ledgerAccountId = "acc-a-1110"
+            ledgerAccountId = "acc-a-1110",
+            actorUserId = AppPreferencesState.DEFAULT_OWNER_USER_ID
         )
         val supplier1 = commercialRepository.createParty(
             companyId = companyA,
@@ -415,7 +416,8 @@ class MizanDemoSeeder(
             address = "صنعاء — المنطقة الصناعية",
             currencyCode = "YER",
             creditLimitMinor = 2_000_000_000L,
-            ledgerAccountId = "acc-a-2020"
+            ledgerAccountId = "acc-a-2020",
+            actorUserId = AppPreferencesState.DEFAULT_OWNER_USER_ID
         )
 
         val itemPrinter = commercialRepository.createInventoryItem(
@@ -433,7 +435,8 @@ class MizanDemoSeeder(
             reorderLevelScaled = 500L,
             inventoryAccountId = "acc-a-1210",
             cogsAccountId = "acc-a-5110",
-            revenueAccountId = "acc-a-4010"
+            revenueAccountId = "acc-a-4010",
+            actorUserId = AppPreferencesState.DEFAULT_OWNER_USER_ID
         )
         val itemScanner = commercialRepository.createInventoryItem(
             companyId = companyA,
@@ -450,7 +453,8 @@ class MizanDemoSeeder(
             reorderLevelScaled = 800L,
             inventoryAccountId = "acc-a-1210",
             cogsAccountId = "acc-a-5110",
-            revenueAccountId = "acc-a-4010"
+            revenueAccountId = "acc-a-4010",
+            actorUserId = AppPreferencesState.DEFAULT_OWNER_USER_ID
         )
 
         // 11. Purchase & Sales Invoices
@@ -551,7 +555,8 @@ class MizanDemoSeeder(
             deprExpenseAccountId = "acc-a-5210",
             paymentAccountId = "acc-a-1040",
             fiscalPeriodId = "fp-a-2026-q4",
-            idempotencyKey = "seed-a-fa-001"
+            idempotencyKey = "seed-a-fa-001",
+            actorUserId = AppPreferencesState.DEFAULT_OWNER_USER_ID
         )
         commercialRepository.runMonthlyDepreciation(
             companyId = companyA,
@@ -559,7 +564,8 @@ class MizanDemoSeeder(
             periodMonth = "2026-11",
             entryDate = "2026-11-30",
             fiscalPeriodId = "fp-a-2026-q4",
-            idempotencyKey = "seed-a-dep-2026-11"
+            idempotencyKey = "seed-a-dep-2026-11",
+            actorUserId = AppPreferencesState.DEFAULT_OWNER_USER_ID
         )
 
         // 14. Enterprise Demo Records: Open Journal Draft, Open POS Shift, Trade Orders, HR/Payroll & Approvals

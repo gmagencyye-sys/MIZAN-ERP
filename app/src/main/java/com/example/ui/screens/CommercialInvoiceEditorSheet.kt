@@ -708,7 +708,8 @@ fun CommercialInvoiceEditorSheet(
                                     originalInvoiceId = originalInvoiceId,
                                     additionalChargesMinor = headerCharges,
                                     notes = notes,
-                                    lines = cmds
+                                    lines = cmds,
+                                    actorUserId = state.activeActorId
                                 )
                             ) { draft -> onPostedOrSaved(draft) }
                         },

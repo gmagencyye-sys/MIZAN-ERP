@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.R
 import com.example.data.local.MizanDatabase
 import com.example.data.local.entity.CompanyEntity
+import com.example.data.local.entity.PendingFeedbackEntity
 import com.example.data.local.entity.WorkspaceInviteEntity
 import com.example.data.repository.CompanyProvisioningRepository
 import com.google.firebase.auth.FirebaseAuth
@@ -261,6 +262,17 @@ class CloudSyncRepository(
             Result.failure(e)
         }
     }
+
+    /**
+     * Persists a local beta feedback record in Room via the repository boundary (AUD-06).
+     */
+    suspend fun saveLocalFeedback(entry: PendingFeedbackEntity): PendingFeedbackEntity {
+        localDb.rentalAndMonetizationDao().upsertFeedback(entry)
+        return entry
+    }
+
+    fun observeLocalFeedbackHistory(): Flow<List<PendingFeedbackEntity>> =
+        localDb.rentalAndMonetizationDao().observeFeedbackHistory()
 
     /**
      * Decommissioned under ADR-023 / CON-10:

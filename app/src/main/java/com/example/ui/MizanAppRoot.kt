@@ -276,6 +276,7 @@ fun MizanAppRoot(
 
     LaunchedEffect(
         state.activeCompanyId,
+        state.activeActorId,
         state.activeCompany?.isDemo,
         state.launchMode,
         cloudState.isSignedIn,
@@ -289,7 +290,8 @@ fun MizanAppRoot(
                 companyId = state.activeCompanyId,
                 isDemo = state.activeCompany?.isDemo == true || state.launchMode == AppLaunchMode.DEMO,
                 isCloudSignedIn = cloudState.isSignedIn,
-                hasCloudWorkspace = !state.activeCompany?.cloudWorkspaceId.isNullOrBlank()
+                hasCloudWorkspace = !state.activeCompany?.cloudWorkspaceId.isNullOrBlank(),
+                actorUserId = state.activeActorId
             )
             syncOutboxViewModel.reconcile()
         }
@@ -875,7 +877,7 @@ fun MizanAppRoot(
                                             accounts = state.core.accounts,
                                             fiscalPeriods = state.core.fiscalPeriods,
                                             activeBranchId = state.activeBranchId,
-                                            actorUserId = state.activeUser?.id ?: "owner",
+                                            actorUserId = state.activeActorId,
                                             isArabic = state.isArabic,
                                             isPaidPlan = monetizationState.snapshot.isPaidPlan,
                                             uiState = rentalState,
@@ -901,7 +903,7 @@ fun MizanAppRoot(
                                                         fiscalPeriodId = periodId,
                                                         treasuryLedgerAccountId = treasuryId,
                                                         extraFeeMinor = extraFeeMinor,
-                                                        actorUserId = state.activeUser?.id ?: "owner"
+                                                        actorUserId = state.activeActorId
                                                     )
                                                 }
                                             },
@@ -914,7 +916,7 @@ fun MizanAppRoot(
                                                     forfeitMinor = forfeitMinor,
                                                     earlyTermination = earlyTerm,
                                                     sendToMaintenance = toMaint,
-                                                    actorUserId = state.activeUser?.id ?: "owner"
+                                                    actorUserId = state.activeActorId
                                                 )
                                             },
                                             onRecordMaintenanceAttempt = { assetId, periodId, treasuryId, category, desc, costMinor, currency ->
@@ -929,7 +931,7 @@ fun MizanAppRoot(
                                                         description = desc,
                                                         costMinor = costMinor,
                                                         currencyCode = currency,
-                                                        actorUserId = state.activeUser?.id ?: "owner"
+                                                        actorUserId = state.activeActorId
                                                     )
                                                 }
                                             },
@@ -1078,20 +1080,20 @@ fun MizanAppRoot(
                                             onUpdatePostingMap = viewModel::updatePostingMap,
                                             onExportBackup = viewModel::exportEncryptedBackup,
                                             onVerifyBackupDrill = viewModel::verifyBackupDrill,
-                                            onExportPortableBackupToSaf = { ctx, uri, pass, target ->
+                                             onExportPortableBackupToSaf = { ctx, uri, pass, target ->
                                                 accountBackupViewModel.exportBackupToSafUri(
                                                     context = ctx,
                                                     targetUri = uri,
                                                     passphrase = pass,
                                                     targetLabel = target,
-                                                    actorUserId = state.activeUser?.id ?: "owner"
+                                                    actorUserId = state.activeActorId
                                                 )
                                             },
                                             onExportPortableBackupToDriveShare = { ctx, pass ->
                                                 accountBackupViewModel.exportBackupForDriveShare(
                                                     context = ctx,
                                                     passphrase = pass,
-                                                    actorUserId = state.activeUser?.id ?: "owner"
+                                                    actorUserId = state.activeActorId
                                                 )
                                             },
                                             onRestorePortableBackupFromSaf = { ctx, uri, pass ->

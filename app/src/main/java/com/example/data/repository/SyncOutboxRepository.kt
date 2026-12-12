@@ -3,6 +3,8 @@ package com.example.data.repository
 import com.example.data.cloud.CloudSyncRepository
 import com.example.data.local.MizanDatabase
 import com.example.data.local.entity.SyncOutboxEntity
+import com.example.domain.money.LedgerConstraintException
+import com.example.domain.security.MizanPermission
 import kotlinx.coroutines.flow.Flow
 import java.time.Instant
 import java.util.UUID
@@ -249,7 +251,12 @@ class SyncOutboxRepository(
         return toInsert.size
     }
 
-    suspend fun flushNow(companyId: String): Result<String> {
+    suspend fun flushNow(companyId: String, actorUserId: String): Result<String> {
+        try {
+            ActorAuthorizationGuard.requireActiveMember(db, companyId, actorUserId)
+        } catch (ex: LedgerConstraintException) {
+            return Result.failure(ex)
+        }
         val company = ledgerDao.getCompanyById(companyId)
             ?: return Result.failure(IllegalStateException("لم يتم العثور على المنشأة النشطة"))
         if (company.isDemo) {
@@ -293,9 +300,16 @@ class SyncOutboxRepository(
         )
     }
 
-    suspend fun retryFailed(companyId: String): Result<String> = flushNow(companyId)
+    suspend fun retryFailed(companyId: String, actorUserId: String): Result<String> =
+        flushNow(companyId, actorUserId)
 
-    suspend fun clearSyncedHistory(companyId: String) {
+    suspend fun clearSyncedHistory(companyId: String, actorUserId: String) {
+        ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.SETTINGS_MANAGE
+        )
         outboxDao.purgeSynced(companyId)
     }
 }

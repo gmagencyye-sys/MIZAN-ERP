@@ -159,13 +159,13 @@ class Adr023TechnicalDebtClosureTest {
         assertTrue(prohibitedErr.message.orEmpty().contains(CloudSyncRepository.FIRESTORE_FINANCIAL_PROHIBITED_CODE))
 
         // Link companyA to a cloud workspace explicitly
-        provisioningRepo.linkCompanyToCloudWorkspace(companyA.company.id, "ws-cloud-td01")
+        provisioningRepo.linkCompanyToCloudWorkspace(companyA.company.id, "ws-cloud-td01", companyA.ownerUser.id)
         val outboxRepo = SyncOutboxRepository(
             db = db,
             cloudSyncProvider = { throw CloudSyncRepository.firestoreFinancialProhibitedError() }
         )
 
-        val flushResult = outboxRepo.flushNow(companyA.company.id)
+        val flushResult = outboxRepo.flushNow(companyA.company.id, companyA.ownerUser.id)
         assertTrue("Cloud flush must fail closed when Firestore financial sync is prohibited", flushResult.isFailure)
         assertTrue(
             flushResult.exceptionOrNull()?.message.orEmpty().contains(CloudSyncRepository.FIRESTORE_FINANCIAL_PROHIBITED_CODE)
@@ -178,7 +178,7 @@ class Adr023TechnicalDebtClosureTest {
         assertTrue("Every row must carry a non-blank 64-char SHA-256 requestHash", rowsAfterFirst.all { it.requestHash.length == 64 })
 
         // Retry must NOT duplicate outbox rows
-        val retryResult = outboxRepo.retryFailed(companyA.company.id)
+        val retryResult = outboxRepo.retryFailed(companyA.company.id, companyA.ownerUser.id)
         assertTrue(retryResult.isFailure)
         val rowsAfterRetry = outboxRepo.observeOutbox(companyA.company.id).first()
         assertEquals("Retrying failed flush must not duplicate outbox rows", rowsAfterFirst.size, rowsAfterRetry.size)
@@ -239,14 +239,14 @@ class Adr023TechnicalDebtClosureTest {
         assertEquals(0, outboxRepo.reconcileLocalOutbox(companyA.company.id))
         assertTrue("Standalone company outbox must remain empty", outboxRepo.observeOutbox(companyA.company.id).first().isEmpty())
 
-        val standaloneFlush = outboxRepo.flushNow(companyA.company.id)
+        val standaloneFlush = outboxRepo.flushNow(companyA.company.id, companyA.ownerUser.id)
         assertTrue("Standalone company flush must fail closed", standaloneFlush.isFailure)
         assertTrue(
             standaloneFlush.exceptionOrNull()?.message.orEmpty().contains(SyncOutboxRepository.STANDALONE_LOCAL_ISOLATED_CODE)
         )
 
         // Positive: Cloud-Linked company reconciles with canonical SHA-256 requestHash and is idempotent
-        provisioningRepo.linkCompanyToCloudWorkspace(companyB.company.id, "ws-cloud-td02")
+        provisioningRepo.linkCompanyToCloudWorkspace(companyB.company.id, "ws-cloud-td02", companyB.ownerUser.id)
         val firstQueued = outboxRepo.reconcileLocalOutbox(companyB.company.id)
         assertTrue("Cloud-linked company should queue its main branch", firstQueued >= 1)
         assertEquals("Re-running reconcileLocalOutbox must be idempotent", 0, outboxRepo.reconcileLocalOutbox(companyB.company.id))
@@ -411,7 +411,8 @@ class Adr023TechnicalDebtClosureTest {
             reorderLevelScaled = 100L,
             inventoryAccountId = invAcc,
             cogsAccountId = cogsAcc,
-            revenueAccountId = revAcc
+            revenueAccountId = revAcc,
+            actorUserId = companyA.ownerUser.id
         )
 
         val session = inventoryGovRepo.createStockCountSession(
@@ -422,7 +423,14 @@ class Adr023TechnicalDebtClosureTest {
             actorUserId = companyA.ownerUser.id
         )
         val scLine = db.commercialV6Dao().getStockCountLines(companyId, session.id).first()
-        inventoryGovRepo.updateStockCountLine(companyId, session.id, scLine.id, 300L, "Found 3 units")
+        inventoryGovRepo.updateStockCountLine(
+            companyId = companyId,
+            sessionId = session.id,
+            lineId = scLine.id,
+            countedQtyScaled = 300L,
+            note = "Found 3 units",
+            actorUserId = companyA.ownerUser.id
+        )
 
         // Negative 1: Deactivate INVENTORY_VARIANCE posting map -> MUST fail with INVENTORY_VARIANCE_MAP_MISSING
         // even though expense accounts (5150, 5110, 5010) exist in the CoA!
@@ -493,10 +501,19 @@ class Adr023TechnicalDebtClosureTest {
         db.enterpriseDao().insertLocalUser(deactivatedOwner)
         db.enterpriseDao().insertLocalUser(accountant)
 
-        // Negative: blank actor, phantom actor, cross-tenant owner, deactivated owner, viewer, operator -> all 403_RBAC
-        val deniedActors = listOf("", "   ", "usr-phantom", companyB.ownerUser.id, deactivatedOwner.id, viewer.id, operator.id)
-        for ((idx, deniedActor) in deniedActors.withIndex()) {
-            assertConstraintAsync("403_RBAC") {
+        // Negative: blank actor, phantom actor, cross-tenant owner, deactivated owner, viewer, operator -> all fail closed with exact codes
+        val deniedCases = listOf(
+            "" to "401_ACTOR_REQUIRED",
+            "   " to "401_ACTOR_REQUIRED",
+            "usr-phantom" to "403_MEMBERSHIP",
+            companyB.ownerUser.id to "403_MEMBERSHIP",
+            deactivatedOwner.id to "403_USER_INACTIVE",
+            viewer.id to "403_RBAC",
+            operator.id to "403_RBAC"
+        )
+        for ((idx, pair) in deniedCases.withIndex()) {
+            val (deniedActor, expectedCode) = pair
+            assertConstraintAsync(expectedCode) {
                 inventoryGovRepo.createLedgerAccount(
                     companyId = companyId,
                     code = "59$idx",
@@ -525,7 +542,7 @@ class Adr023TechnicalDebtClosureTest {
         assertConstraintAsync("403_RBAC") {
             inventoryGovRepo.toggleArchiveAccount(companyId, created.id, viewer.id)
         }
-        assertConstraintAsync("403_RBAC") {
+        assertConstraintAsync("403_MEMBERSHIP") {
             inventoryGovRepo.toggleArchiveAccount(companyId, created.id, companyB.ownerUser.id)
         }
 

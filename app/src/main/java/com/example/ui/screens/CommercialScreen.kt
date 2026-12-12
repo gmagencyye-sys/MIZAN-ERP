@@ -1073,6 +1073,7 @@ private fun NewInvoiceDialog(
                                     settlementAccountId = settlementAccId.ifBlank { null },
                                     notes = notes,
                                     idempotencyKey = "inv-${UUID.randomUUID().toString().take(10)}",
+                                    actorUserId = state.activeActorId,
                                     lines = listOf(InvoiceLineCommand(chosenItem?.id, warehouseId.ifBlank { null }, chosenItem?.nameAr ?: strings.invoiceTypeLabel(invoiceType.dbValue), qtyScaled, unitPriceMinor, 0L, taxBps))
                                 )
                             )

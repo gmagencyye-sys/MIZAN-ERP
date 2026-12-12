@@ -16,6 +16,7 @@ import com.example.domain.model.PostingMapKeys
 import com.example.domain.money.LedgerConstraintException
 import com.example.domain.money.MoneyEngine
 import com.example.domain.money.OperationRequestHashGuard
+import com.example.domain.security.MizanPermission
 import com.example.domain.security.MizanRole
 import com.example.domain.security.RbacEngine
 import kotlinx.coroutines.flow.Flow
@@ -78,6 +79,12 @@ class HrAndGovernanceRepository(
         hireDate: String,
         actorUserId: String
     ): EmployeeEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.HR_MANAGE
+        )
         if (employeeCode.isBlank() || nameAr.isBlank() || basicSalaryMinor <= 0L) {
             throw LedgerConstraintException("23514", "Employee code, name, and positive basic salary are required.")
         }
@@ -102,7 +109,7 @@ class HrAndGovernanceRepository(
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 action = "create_employee",
                 entityTable = "employees",
                 entityId = emp.id,
@@ -123,6 +130,12 @@ class HrAndGovernanceRepository(
         actorUserId: String,
         requireApproval: Boolean = true
     ): PayrollRunEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.PAYROLL_RUN
+        )
         val company = ledgerDao.getCompanyById(companyId)
             ?: throw LedgerConstraintException("23503", "Company not found.")
         val activeEmployees = enterpriseDao.getActiveEmployees(companyId)
@@ -182,7 +195,7 @@ class HrAndGovernanceRepository(
                     amountMinor = totalNet,
                     currencyCode = company.baseCurrencyCode,
                     payloadHash = payrollHash,
-                    requestedBy = actorUserId,
+                    requestedBy = verifiedActor.id,
                     requestedAt = nowIso,
                     status = "pending"
                 )
@@ -205,13 +218,13 @@ class HrAndGovernanceRepository(
             totalNetMinor = totalNet,
             status = if (requireApproval) "pending_approval" else "draft",
             approvalRequestId = approvalId,
-            createdBy = actorUserId,
+            createdBy = verifiedActor.id,
             createdAt = nowIso
         )
         enterpriseDao.insertPayrollRun(run)
         enterpriseDao.insertPayrollLines(lines)
         if (!requireApproval) {
-            return@withTransaction postApprovedPayrollRunInternal(companyId, run.id, actorUserId)
+            return@withTransaction postApprovedPayrollRunInternal(companyId, run.id, verifiedActor.id)
         }
         run
     }
@@ -221,6 +234,7 @@ class HrAndGovernanceRepository(
         runId: String,
         approverUserId: String
     ): PayrollRunEntity {
+        val verifiedApprover = ActorAuthorizationGuard.requireActiveMember(db, companyId, approverUserId)
         val run = enterpriseDao.getPayrollRunById(companyId, runId)
             ?: throw LedgerConstraintException("23503", "Payroll run not found.")
         val payrollExpAccId = advancedAccountingRepository.resolveMappedAccountId(companyId, PostingMapKeys.PAYROLL_EXPENSE)
@@ -233,7 +247,7 @@ class HrAndGovernanceRepository(
                 entryDate = run.runDate,
                 description = "إثبات استحقاق مسير الرواتب ${run.runNumber} (${run.periodMonth}) لعدد ${run.employeeCount} موظفين",
                 idempotencyKey = "je-pay-${run.id}",
-                actorUserId = approverUserId,
+                actorUserId = verifiedApprover.id,
                 lines = listOf(
                     PostingDraftLine(payrollExpAccId, run.currencyCode, run.totalNetMinor, "1.000000", "مصروف رواتب وأجور ${run.periodMonth}"),
                     PostingDraftLine(payrollPayableAccId, run.currencyCode, MoneyEngine.safeNegate(run.totalNetMinor), "1.000000", "رواتب مستحقة الدفع ${run.periodMonth}")
@@ -252,6 +266,12 @@ class HrAndGovernanceRepository(
         paymentDate: String,
         actorUserId: String
     ): PayrollRunEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.PAYROLL_RUN
+        )
         val run = enterpriseDao.getPayrollRunById(companyId, runId)
             ?: throw LedgerConstraintException("23503", "Payroll run not found.")
         if (run.status != "posted") {
@@ -259,6 +279,16 @@ class HrAndGovernanceRepository(
         }
         val treasury = commercialDao.getTreasuryAccountById(companyId, treasuryAccountId)
             ?: throw LedgerConstraintException("23503", "Treasury account not found.")
+        if (!treasury.isActive) {
+            throw LedgerConstraintException("42501", "Treasury account '${treasury.nameAr}' is inactive.")
+        }
+        val currentBalance = ledgerDao.getAccountNetBalanceMinor(companyId, treasury.ledgerAccountId)
+        if (currentBalance < run.totalNetMinor) {
+            throw LedgerConstraintException(
+                "INSUFFICIENT_TREASURY_BALANCE",
+                "رصيد الخزينة '${treasury.nameAr}' ($currentBalance) غير كافٍ لصرف مسير الرواتب (${run.totalNetMinor})."
+            )
+        }
         val payrollPayableAccId = advancedAccountingRepository.resolveMappedAccountId(companyId, PostingMapKeys.PAYROLL_PAYABLE)
 
         val posted = ledgerRepository.postJournalEntryInternal(
@@ -268,7 +298,7 @@ class HrAndGovernanceRepository(
                 entryDate = paymentDate,
                 description = "صرف رواتب المسير ${run.runNumber} من ${treasury.nameAr}",
                 idempotencyKey = "je-pay-disb-${run.id}",
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 lines = listOf(
                     PostingDraftLine(payrollPayableAccId, run.currencyCode, run.totalNetMinor, "1.000000", "سداد مستحق رواتب ${run.periodMonth}"),
                     PostingDraftLine(treasury.ledgerAccountId, run.currencyCode, MoneyEngine.safeNegate(run.totalNetMinor), "1.000000", "صرف رواتب من ${treasury.nameAr}")
@@ -295,11 +325,18 @@ class HrAndGovernanceRepository(
         description: String,
         actorUserId: String
     ): ExpenseClaimEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.EXPENSE_SUBMIT
+        )
         if (amountMinor <= 0L || description.isBlank()) {
             throw LedgerConstraintException("23514", "Expense claim requires positive amount and description.")
         }
         val emp = enterpriseDao.getEmployeeById(companyId, employeeId)
             ?: throw LedgerConstraintException("23503", "Employee not found.")
+        ActorAuthorizationGuard.verifyPostableAccount(db, companyId, expenseAccountId, "expense claim account", currencyCode)
         val seq = enterpriseDao.countExpenseClaims(companyId) + 1
         val claimNumber = "EXP-${seq.toString().padStart(4, '0')}"
         val claimId = "clm-${companyId.take(6)}-${UUID.randomUUID().toString().take(6)}"
@@ -326,7 +363,7 @@ class HrAndGovernanceRepository(
                 amountMinor = amountMinor,
                 currencyCode = currencyCode,
                 payloadHash = claimHash,
-                requestedBy = actorUserId,
+                requestedBy = verifiedActor.id,
                 requestedAt = nowIso,
                 status = "pending"
             )
@@ -347,7 +384,7 @@ class HrAndGovernanceRepository(
             description = description.trim(),
             status = "pending_approval",
             approvalRequestId = approvalId,
-            createdBy = actorUserId,
+            createdBy = verifiedActor.id,
             createdAt = nowIso
         )
         enterpriseDao.insertExpenseClaim(claim)
@@ -359,6 +396,7 @@ class HrAndGovernanceRepository(
         claimId: String,
         approverUserId: String
     ): ExpenseClaimEntity {
+        val verifiedApprover = ActorAuthorizationGuard.requireActiveMember(db, companyId, approverUserId)
         val claim = enterpriseDao.getExpenseClaimById(companyId, claimId)
             ?: throw LedgerConstraintException("23503", "Expense claim not found.")
         val payableAccId = advancedAccountingRepository.resolveMappedAccountId(companyId, PostingMapKeys.EXPENSE_PAYABLE)
@@ -369,7 +407,7 @@ class HrAndGovernanceRepository(
                 entryDate = claim.claimDate,
                 description = "إثبات مطالبة مصروف ${claim.claimNumber}: ${claim.description}",
                 idempotencyKey = "je-clm-${claim.id}",
-                actorUserId = approverUserId,
+                actorUserId = verifiedApprover.id,
                 lines = listOf(
                     PostingDraftLine(claim.expenseAccountId, claim.currencyCode, claim.amountMinor, claim.exchangeRate, claim.description),
                     PostingDraftLine(payableAccId, claim.currencyCode, MoneyEngine.safeNegate(claim.amountMinor), claim.exchangeRate, "ذمم مطالبات مصروفات ${claim.claimNumber}")
@@ -388,6 +426,12 @@ class HrAndGovernanceRepository(
         reimburseDate: String,
         actorUserId: String
     ): ExpenseClaimEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.TREASURY_VOUCHER
+        )
         val claim = enterpriseDao.getExpenseClaimById(companyId, claimId)
             ?: throw LedgerConstraintException("23503", "Expense claim not found.")
         if (claim.status != "posted") {
@@ -395,6 +439,16 @@ class HrAndGovernanceRepository(
         }
         val treasury = commercialDao.getTreasuryAccountById(companyId, treasuryAccountId)
             ?: throw LedgerConstraintException("23503", "Treasury account not found.")
+        if (!treasury.isActive) {
+            throw LedgerConstraintException("42501", "Treasury account '${treasury.nameAr}' is inactive.")
+        }
+        val currentBalance = ledgerDao.getAccountNetBalanceMinor(companyId, treasury.ledgerAccountId)
+        if (currentBalance < claim.amountMinor) {
+            throw LedgerConstraintException(
+                "INSUFFICIENT_TREASURY_BALANCE",
+                "رصيد الخزينة '${treasury.nameAr}' ($currentBalance) غير كافٍ لتعويض مطالبة المصروف (${claim.amountMinor})."
+            )
+        }
         val payableAccId = advancedAccountingRepository.resolveMappedAccountId(companyId, PostingMapKeys.EXPENSE_PAYABLE)
         val posted = ledgerRepository.postJournalEntryInternal(
             PostJournalEntryCommand(
@@ -403,7 +457,7 @@ class HrAndGovernanceRepository(
                 entryDate = reimburseDate,
                 description = "تعويض وسداد مطالبة مصروف ${claim.claimNumber}",
                 idempotencyKey = "je-clm-reimb-${claim.id}",
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 lines = listOf(
                     PostingDraftLine(payableAccId, claim.currencyCode, claim.amountMinor, claim.exchangeRate, "سداد مطالبة ${claim.claimNumber}"),
                     PostingDraftLine(treasury.ledgerAccountId, claim.currencyCode, MoneyEngine.safeNegate(claim.amountMinor), claim.exchangeRate, "صرف من ${treasury.nameAr}")
@@ -426,6 +480,12 @@ class HrAndGovernanceRepository(
         pin: String,
         actorUserId: String
     ): LocalUserEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.SECURITY_MANAGE_USERS
+        )
         if (username.isBlank() || displayNameAr.isBlank() || pin.length < 4) {
             throw LedgerConstraintException("22P02", "Username, display name, and 4+ digit PIN are required.")
         }
@@ -449,7 +509,7 @@ class HrAndGovernanceRepository(
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 action = "create_rbac_user",
                 entityTable = "local_users",
                 entityId = user.id,
@@ -465,6 +525,12 @@ class HrAndGovernanceRepository(
         targetUserId: String,
         actorUserId: String
     ): LocalUserEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAuthorizedActor(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permission = MizanPermission.SECURITY_MANAGE_USERS
+        )
         val target = enterpriseDao.getLocalUserById(companyId, targetUserId)
             ?: throw LedgerConstraintException("23503", "User not found.")
         if (target.isActive && target.role == MizanRole.OWNER.dbValue) {
@@ -482,7 +548,7 @@ class HrAndGovernanceRepository(
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 action = "toggle_rbac_user",
                 entityTable = "local_users",
                 entityId = updated.id,
@@ -513,6 +579,12 @@ class HrAndGovernanceRepository(
         reason: String,
         actorUserId: String
     ): ApprovalRequestEntity = db.withTransaction {
+        val verifiedActor = ActorAuthorizationGuard.requireAnyPermission(
+            db = db,
+            companyId = companyId,
+            actorUserId = actorUserId,
+            permissions = setOf(MizanPermission.LEDGER_CLOSE_PERIOD, MizanPermission.LEDGER_REOPEN_PERIOD)
+        )
         val period = ledgerDao.getFiscalPeriod(companyId, periodId)
             ?: throw LedgerConstraintException("23503", "Fiscal period not found.")
         val nowIso = Instant.now().toString()
@@ -526,7 +598,7 @@ class HrAndGovernanceRepository(
             amountMinor = 0L,
             currencyCode = "",
             payloadHash = MoneyEngine.sha256Hex("$periodId|$reason"),
-            requestedBy = actorUserId,
+            requestedBy = verifiedActor.id,
             requestedAt = nowIso,
             status = "pending",
             decisionNote = reason.trim()
@@ -548,8 +620,13 @@ class HrAndGovernanceRepository(
         if (req.status != "pending") {
             throw LedgerConstraintException("42501", "Approval request was already decided (${req.status}).")
         }
-        RbacEngine.enforceMakerChecker(req.requestedBy, checkerUser, makerCheckerEnabled)
-        val decider = checkerUser!!
+        val decider = ActorAuthorizationGuard.requireVerifiedMakerChecker(
+            db = db,
+            companyId = companyId,
+            makerUserId = req.requestedBy,
+            claimedCheckerUserId = checkerUser?.id.orEmpty(),
+            makerCheckerEnabled = makerCheckerEnabled
+        )
         val nowIso = Instant.now().toString()
 
         if (approve) {
