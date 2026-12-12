@@ -48,7 +48,7 @@
 
 ### `CON-04` — مصفوفة الصلاحيات (`OWNER DECIDED: Option A — 173 Keys`)
 - **القرار:** اعتماد `173` مفتاح صلاحية (`resource.action`) عبر الأدوار الخمسة (`owner/admin/accountant/operator/viewer`) + إسقاط الحقول الحساسة (`Field Projection`) + التحقق الحي من العضوية النشطة في قاعدة البيانات داخل نفس المعاملة.
-- **الأثر (المحدّث بعد التدقيق المستقل):** يفرض في الخادم وPostgreSQL RLS، وفي Android كشف التدقيق المستقل (`AUD-01`, `AUD-02`) أن `11` مستودعاً تفتقر للتحقق الحي من RBAC ولا تزال هناك قيم افتراضية `"owner"` و`"usr-owner"` في `InventoryAndGovernanceRepository` و`LedgerRepository` و`CommercialRepository` و`DomainModels` (مجدولة للدفعة 2).
+- **الأثر (المحدّث بعد التدقيق المستقل):** يفرض في الخادم وPostgreSQL RLS، وفي Android كشف المسح الشامل (`15/15` مستودعاً — `AUD-01`, `AUD-02`) أن `11` مستودعاً تفتقر بالكامل إلى RBAC والعضوية الحية (`8` مالية/تجارية + `3` تشغيلية/مساعدة)، و`1` مطبّق جزئياً (`InventoryAndGovernanceRepository`: `6` مغطاة مقابل `7` مكشوفة منها `5` بـ `"owner"`), و`2` يقتصران على PIN/Maker-Checker بلا RBAC صلاحيات (`HrAndGovernanceRepository`, `CompanyProvisioningRepository`)، و`1` فقط مطبّق كاملاً (`DocumentAttachmentRepository`)، مع بقاء `"usr-owner"` في `LedgerRepository` و`CommercialRepository` و`DomainModels` (مجدولة للدفعة 2).
 
 ### `CON-05` — دورة حياة المستودعات وحراس التحصين (`OWNER DECIDED: Option A`)
 - **القرار:** دمج حالات المستودع الأربع (`draft/active/suspended/closed`) مع كافة حراس التحصين السبعة المثبتة في الدفعة الأولى (`WAREHOUSE_ARCHIVED_EDIT_FORBIDDEN`, `WAREHOUSE_HAS_NEGATIVE_STOCK`, الفحص المرجعي لـ 7 جداول قبل الحذف، `WAREHOUSE_HAS_PENDING_OPERATIONS`, التحقق الحي للعضوية، عزل المنشأة/الفرع، وفحص `isPostable`).

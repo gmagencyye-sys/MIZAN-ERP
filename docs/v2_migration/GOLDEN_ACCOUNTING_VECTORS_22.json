@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0.0",
   "source": "MIZAN MASTER SPECIFICATION v1.0.1 — 05-ACCOUNTING-ENGINE.md §12.2 (Owner Ratified 2026-12-07)",
-  "targetArchitecture": "MIZAN v2.0 (ADR-022 — Node.js/TypeScript BigInt MoneyEngineTS + PostgreSQL BIGINT/NUMERIC(18,6))",
+  "targetArchitecture": "MIZAN v2.0 (ADR-023 — Dual-Native Android Kotlin/Compose + Web React/TS + Unified Node.js/TypeScript BigInt MoneyEngineTS + PostgreSQL BIGINT/NUMERIC(18,6))",
   "rules": {
     "amountRepresentation": "Signed 64-bit integer minor units serialized as decimal strings (never JS Number / float)",
     "fxRateRepresentation": "Positive NUMERIC(18,6) string, quoteDirection = Base Major / Foreign Major",
