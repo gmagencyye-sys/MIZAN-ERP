@@ -57,9 +57,11 @@ object SyncBadgeStateMachine {
 }
 
 /**
- * Offline-first Sync Outbox repository (Room v8).
- * Tracks local mutations awaiting Firestore upload (Spark $0 plan), reconciles unsynced local documents
- * automatically without touching MizanErpViewModel, and flushes them idempotently through CloudSyncRepository.
+ * Sync Outbox repository (Room v8) hardened under ADR-023 / CON-10 & CON-11:
+ * - Strictly separates Standalone Local Mode (`cloudWorkspaceId.isNullOrBlank()`, `LOCAL_COMMITTED`)
+ *   from Cloud-Linked Mode (`CLOUD_POSTED`). Standalone ledgers never silently enqueue or flush to cloud.
+ * - Requires a non-blank `idempotencyKey` and canonical SHA-256 `requestHash` on every outbox row.
+ * - Never writes financial records to Firestore (fails closed until the unified REST / PostgreSQL backend is active).
  */
 class SyncOutboxRepository(
     private val db: MizanDatabase,
@@ -69,6 +71,18 @@ class SyncOutboxRepository(
     private val ledgerDao = db.ledgerDao()
     private val commercialDao = db.commercialDao()
     private val growthDao = db.growthDao()
+
+    companion object {
+        const val OUTBOX_REQUEST_HASH_REQUIRED_CODE = "OUTBOX_REQUEST_HASH_REQUIRED"
+        const val STANDALONE_LOCAL_ISOLATED_CODE = "STANDALONE_LOCAL_LEDGER_ISOLATED"
+
+        fun computeCanonicalRequestHash(vararg parts: String): String {
+            val canonical = parts.joinToString(separator = "|") { it.trim() }
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(canonical.toByteArray(Charsets.UTF_8))
+            return digest.joinToString(separator = "") { b -> "%02x".format(b) }
+        }
+    }
 
     fun observeOutbox(companyId: String): Flow<List<SyncOutboxEntity>> =
         outboxDao.observeOutbox(companyId)
@@ -85,18 +99,35 @@ class SyncOutboxRepository(
         entityId: String,
         displayRef: String,
         idempotencyKey: String,
-        requestHash: String = ""
+        requestHash: String
     ) {
+        val cleanCompanyId = companyId.trim()
+        val cleanIdemKey = idempotencyKey.trim()
+        val cleanRequestHash = requestHash.trim()
+        require(cleanCompanyId.isNotEmpty()) { "companyId is required for outbox enqueue." }
+        require(cleanIdemKey.isNotEmpty()) {
+            "$OUTBOX_REQUEST_HASH_REQUIRED_CODE: idempotencyKey must be non-blank."
+        }
+        require(cleanRequestHash.isNotEmpty()) {
+            "$OUTBOX_REQUEST_HASH_REQUIRED_CODE: canonical SHA-256 requestHash must be non-blank (CON-11)."
+        }
+
+        // Strict Standalone Local Mode separation (CON-11): do not enqueue standalone books for cloud sync
+        val company = ledgerDao.getCompanyById(cleanCompanyId)
+        if (company != null && (company.isDemo || company.cloudWorkspaceId.isNullOrBlank())) {
+            return
+        }
+
         val now = Instant.now().toString()
         outboxDao.insertIgnore(
             SyncOutboxEntity(
                 id = "out-${UUID.randomUUID().toString().take(12)}",
-                companyId = companyId,
-                entityType = entityType,
-                entityId = entityId,
+                companyId = cleanCompanyId,
+                entityType = entityType.trim(),
+                entityId = entityId.trim(),
                 displayRef = displayRef,
-                idempotencyKey = idempotencyKey.ifBlank { "$entityType:$entityId" },
-                requestHash = requestHash,
+                idempotencyKey = cleanIdemKey,
+                requestHash = cleanRequestHash,
                 status = "pending",
                 retryCount = 0,
                 lastError = "",
@@ -107,13 +138,13 @@ class SyncOutboxRepository(
     }
 
     /**
-     * Scans local immutable journal entries, invoices, vouchers, and branches for the active company
-     * and ensures any newly created local records not yet tracked in `sync_outbox` are queued as `pending`.
-     * Skips demo companies (strictly isolated sandbox).
+     * Scans local records for a Cloud-Linked company and queues unsynced records with canonical
+     * non-blank SHA-256 request hashes.
+     * Strictly skips Demo companies AND Standalone Local Mode companies (`cloudWorkspaceId.isNullOrBlank()`).
      */
     suspend fun reconcileLocalOutbox(companyId: String): Int {
         val company = ledgerDao.getCompanyById(companyId) ?: return 0
-        if (company.isDemo) return 0
+        if (company.isDemo || company.cloudWorkspaceId.isNullOrBlank()) return 0
 
         val now = Instant.now().toString()
         val toInsert = mutableListOf<SyncOutboxEntity>()
@@ -121,14 +152,18 @@ class SyncOutboxRepository(
         val trackedEntries = outboxDao.getTrackedEntityIds(companyId, "journal_entry").toHashSet()
         ledgerDao.getJournalEntries(companyId).forEach { e ->
             if (e.id !in trackedEntries) {
+                val idemKey = e.idempotencyKey.trim().ifBlank { "je:${e.id}" }
+                val hash = e.requestHash.trim().ifBlank {
+                    computeCanonicalRequestHash("journal_entry", companyId, e.id, e.entryNumber.toString(), e.entryDate, e.description)
+                }
                 toInsert += SyncOutboxEntity(
                     id = "out-je-${e.id.take(12)}-${UUID.randomUUID().toString().take(4)}",
                     companyId = companyId,
                     entityType = "journal_entry",
                     entityId = e.id,
                     displayRef = "#${e.entryNumber} ${e.description.take(28)}",
-                    idempotencyKey = e.idempotencyKey,
-                    requestHash = e.requestHash,
+                    idempotencyKey = idemKey,
+                    requestHash = hash,
                     status = "pending",
                     createdAt = e.createdAt,
                     updatedAt = now
@@ -139,14 +174,18 @@ class SyncOutboxRepository(
         val trackedInvoices = outboxDao.getTrackedEntityIds(companyId, "invoice").toHashSet()
         commercialDao.getInvoices(companyId).forEach { inv ->
             if (inv.status != "draft" && inv.id !in trackedInvoices) {
+                val idemKey = inv.idempotencyKey.trim().ifBlank { "inv:${inv.id}" }
+                val hash = inv.requestHash.trim().ifBlank {
+                    computeCanonicalRequestHash("invoice", companyId, inv.id, inv.invoiceType, inv.invoiceNumber, inv.totalMinor.toString(), inv.currencyCode)
+                }
                 toInsert += SyncOutboxEntity(
                     id = "out-inv-${inv.id.take(12)}-${UUID.randomUUID().toString().take(4)}",
                     companyId = companyId,
                     entityType = "invoice",
                     entityId = inv.id,
                     displayRef = inv.invoiceNumber,
-                    idempotencyKey = inv.idempotencyKey,
-                    requestHash = inv.requestHash,
+                    idempotencyKey = idemKey,
+                    requestHash = hash,
                     status = "pending",
                     createdAt = inv.createdAt,
                     updatedAt = now
@@ -157,14 +196,18 @@ class SyncOutboxRepository(
         val trackedVouchers = outboxDao.getTrackedEntityIds(companyId, "voucher").toHashSet()
         commercialDao.getVouchers(companyId).forEach { v ->
             if (v.id !in trackedVouchers) {
+                val idemKey = v.idempotencyKey.trim().ifBlank { "vch:${v.id}" }
+                val hash = v.requestHash.trim().ifBlank {
+                    computeCanonicalRequestHash("voucher", companyId, v.id, v.voucherType, v.voucherNumber, v.amountMinor.toString(), v.currencyCode)
+                }
                 toInsert += SyncOutboxEntity(
                     id = "out-vch-${v.id.take(12)}-${UUID.randomUUID().toString().take(4)}",
                     companyId = companyId,
                     entityType = "voucher",
                     entityId = v.id,
                     displayRef = v.voucherNumber,
-                    idempotencyKey = v.idempotencyKey,
-                    requestHash = v.requestHash,
+                    idempotencyKey = idemKey,
+                    requestHash = hash,
                     status = "pending",
                     createdAt = v.createdAt,
                     updatedAt = now
@@ -175,6 +218,16 @@ class SyncOutboxRepository(
         val trackedBranches = outboxDao.getTrackedEntityIds(companyId, "branch").toHashSet()
         growthDao.getBranches(companyId).forEach { b ->
             if (b.id !in trackedBranches) {
+                val hash = computeCanonicalRequestHash(
+                    "branch",
+                    companyId,
+                    b.id,
+                    b.code,
+                    b.nameAr,
+                    b.nameEn,
+                    b.isMain.toString(),
+                    b.isActive.toString()
+                )
                 toInsert += SyncOutboxEntity(
                     id = "out-br-${b.id.take(12)}-${UUID.randomUUID().toString().take(4)}",
                     companyId = companyId,
@@ -182,7 +235,7 @@ class SyncOutboxRepository(
                     entityId = b.id,
                     displayRef = "${b.code} — ${b.nameAr}",
                     idempotencyKey = "br:${b.id}",
-                    requestHash = "",
+                    requestHash = hash,
                     status = "pending",
                     createdAt = b.createdAt,
                     updatedAt = now
@@ -202,12 +255,27 @@ class SyncOutboxRepository(
         if (company.isDemo) {
             return Result.failure(IllegalStateException("المنشأة التجريبية معزولة ولا تُرفع للسحابة"))
         }
+        if (company.cloudWorkspaceId.isNullOrBlank()) {
+            return Result.failure(
+                IllegalStateException(
+                    "$STANDALONE_LOCAL_ISOLATED_CODE: الدفتر المحلي المستقل (LOCAL_COMMITTED) معزول عن السحابة ولا يُدمج تلقائياً (ADR-023 / CON-11)."
+                )
+            )
+        }
 
         reconcileLocalOutbox(companyId)
         val now = Instant.now().toString()
         outboxDao.resetFailedToPending(companyId, now)
 
-        return cloudSyncProvider().syncLocalCompanyToCloud(company).fold(
+        val syncResult = try {
+            cloudSyncProvider().syncLocalCompanyToCloud(company)
+        } catch (ex: kotlinx.coroutines.CancellationException) {
+            throw ex
+        } catch (ex: Exception) {
+            Result.failure(ex)
+        }
+
+        return syncResult.fold(
             onSuccess = { summary ->
                 val doneAt = Instant.now().toString()
                 outboxDao.markAllActionableSynced(companyId, doneAt)

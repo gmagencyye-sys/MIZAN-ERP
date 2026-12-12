@@ -186,3 +186,90 @@ object AiFinancialSnapshotFormatter {
         }
     }
 }
+
+/**
+ * Privacy & RBAC sanitizer enforced before any payload leaves the Android client to the
+ * Server-Side Gemini Gateway (ADR-023 / CON-04 & CON-07).
+ * - Strips PII (emails, phone numbers, IBANs, bearer tokens, long numeric IDs).
+ * - Redacts cost/expense/margin metrics when the actor lacks `inventory.view_cost`.
+ */
+object AiPrivacySanitizer {
+    private val EMAIL_REGEX = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
+    private val IBAN_REGEX = Regex("\\b[A-Z]{2}\\d{2}[A-Z0-9]{10,30}\\b")
+    private val BEARER_REGEX = Regex("(?i)bearer\\s+[A-Za-z0-9._\\-]{12,}")
+    private val PHONE_OR_ID_REGEX = Regex("(?<!\\d)(?:\\+?\\d[\\d\\s\\-]{7,15}\\d)(?!\\d)")
+
+    fun sanitizeFreeText(raw: String): String {
+        var cleaned = raw.trim()
+        cleaned = BEARER_REGEX.replace(cleaned, "[REDACTED_TOKEN]")
+        cleaned = EMAIL_REGEX.replace(cleaned, "[REDACTED_EMAIL]")
+        cleaned = IBAN_REGEX.replace(cleaned, "[REDACTED_IBAN]")
+        cleaned = PHONE_OR_ID_REGEX.replace(cleaned, "[REDACTED_NUMBER]")
+        return cleaned
+    }
+
+    fun buildSanitizedAdvisorSnapshot(
+        ctx: FinancialAdvisorContext,
+        canViewCostAndMargin: Boolean = true
+    ): String {
+        val raw = AiFinancialSnapshotFormatter.buildContextSummary(
+            ctx.copy(companyName = sanitizeFreeText(ctx.companyName))
+        )
+        if (canViewCostAndMargin) return sanitizeFreeText(raw)
+        return raw.lineSequence()
+            .filterNot { line ->
+                line.startsWith("Total Expenses & COGS:") ||
+                    line.startsWith("Net Income:")
+            }
+            .joinToString("\n") { sanitizeFreeText(it) }
+    }
+}
+
+data class ServerInvoiceScanRequest(
+    val imageJpegBytes: ByteArray,
+    val defaultCurrencyCode: String,
+    val minorUnitScale: Int,
+    val fallbackDateIso: String
+)
+
+data class ServerAdvisorTurn(
+    val role: String,
+    val text: String
+)
+
+data class ServerAdvisorRequest(
+    val sanitizedSnapshot: String,
+    val sanitizedQuestion: String,
+    val history: List<ServerAdvisorTurn>,
+    val isArabic: Boolean
+)
+
+/**
+ * Server-Side Gemini Gateway contract (ADR-023 / CON-07).
+ * All Gemini calls MUST execute on the unified Node.js backend behind Firebase ID Token auth,
+ * RBAC checks, and AiPrivacySanitizer, and may ONLY return read-only insights or draft suggestions
+ * (zero automatic financial posting).
+ */
+interface ServerAiGateway {
+    suspend fun extractInvoiceDraft(request: ServerInvoiceScanRequest): Result<String>
+    suspend fun askFinancialAdvisor(request: ServerAdvisorRequest): Result<String>
+}
+
+object UnconfiguredServerAiGateway : ServerAiGateway {
+    const val ERROR_CODE = "AI_SERVER_GATEWAY_NOT_CONFIGURED"
+
+    private fun notConfiguredError(isArabic: Boolean): IllegalStateException = IllegalStateException(
+        if (isArabic) {
+            "$ERROR_CODE: استدعاء Gemini محصور بالخادم الموحّد خلف طبقة الخصوصية والصلاحيات (ADR-023 / CON-07) ولا يُنفَّذ مباشرة من الجهاز. يرجى ربط بوابة الخادم أولاً."
+        } else {
+            "$ERROR_CODE: Gemini calls are restricted to the unified server gateway behind privacy & RBAC guards (ADR-023 / CON-07). Server AI endpoint is not configured yet."
+        }
+    )
+
+    override suspend fun extractInvoiceDraft(request: ServerInvoiceScanRequest): Result<String> =
+        Result.failure(notConfiguredError(isArabic = true))
+
+    override suspend fun askFinancialAdvisor(request: ServerAdvisorRequest): Result<String> =
+        Result.failure(notConfiguredError(isArabic = request.isArabic))
+}
+

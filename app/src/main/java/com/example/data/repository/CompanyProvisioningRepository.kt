@@ -78,6 +78,30 @@ enum class BusinessSizeProfile(
     }
 }
 
+/**
+ * Configurable provisioning template options (ADR-007 & CON-13):
+ * Allows starting from a strictly empty entity (`ProvisioningTemplateOptions.EMPTY`)
+ * or selectively opting into starter CoA, posting maps, optional preset tax rates,
+ * starter warehouse/treasury, and units of measure.
+ */
+data class ProvisioningTemplateOptions(
+    val includeStarterChartOfAccounts: Boolean = true,
+    val includeDefaultPostingMaps: Boolean = true,
+    val includeOptionalPresetTaxRates: Boolean = false,
+    val includeStarterTreasuryAndWarehouse: Boolean = true,
+    val includeStarterUnitsOfMeasure: Boolean = true
+) {
+    companion object {
+        val EMPTY = ProvisioningTemplateOptions(
+            includeStarterChartOfAccounts = false,
+            includeDefaultPostingMaps = false,
+            includeOptionalPresetTaxRates = false,
+            includeStarterTreasuryAndWarehouse = false,
+            includeStarterUnitsOfMeasure = false
+        )
+    }
+}
+
 data class CreateBlankCompanyCommand(
     val ownerFullName: String,
     val ownerPin: String,
@@ -98,7 +122,8 @@ data class CreateBlankCompanyCommand(
     val defaultTaxBps: Int = 0,
     val extraCurrencies: List<ExtraCurrencySpec> = emptyList(),
     val devicePrefix: String = "D01",
-    val cloudWorkspaceId: String? = null
+    val cloudWorkspaceId: String? = null,
+    val templateOptions: ProvisioningTemplateOptions = ProvisioningTemplateOptions()
 )
 
 data class ExtraCurrencySpec(
@@ -348,178 +373,191 @@ class CompanyProvisioningRepository(
                 )
             )
 
-            // Standard Hierarchical Chart of Accounts tailored to Base Currency (0 postings!)
+            // Optional Starter Chart of Accounts, Posting Maps, and Tax Rates (CON-13 / ADR-007)
+            val opts = cmd.templateOptions
             fun accId(code: String) = "acc-$shortPrefix-$code"
-            val accounts = mutableListOf(
-                LedgerAccountEntity(accId("1000"), companyId, "1000", "الأصول", "Assets", "asset", "debit", currencyCode, false, true, null, false),
-                LedgerAccountEntity(accId("2000"), companyId, "2000", "الالتزامات", "Liabilities", "liability", "credit", currencyCode, false, true, null, false),
-                LedgerAccountEntity(accId("3000"), companyId, "3000", "حقوق الملكية", "Equity", "equity", "credit", currencyCode, false, true, null, false),
-                LedgerAccountEntity(accId("4000"), companyId, "4000", "الإيرادات", "Revenue", "revenue", "credit", currencyCode, false, true, null, false),
-                LedgerAccountEntity(accId("5000"), companyId, "5000", "المصروفات والتكاليف", "Expenses & Costs", "expense", "debit", currencyCode, false, true, null, false),
 
-                LedgerAccountEntity(accId("1010"), companyId, "1010", "الصندوق الرئيسي ($currencyCode)", "Main Cashbox ($currencyCode)", "asset", "debit", currencyCode, false, true, accId("1000"), true),
-                LedgerAccountEntity(accId("1040"), companyId, "1040", "الحساب البنكي الرئيسي ($currencyCode)", "Main Bank Account ($currencyCode)", "asset", "debit", currencyCode, false, true, accId("1000"), true),
-                LedgerAccountEntity(accId("1110"), companyId, "1110", "ذمم العملاء", "Accounts Receivable", "asset", "debit", currencyCode, false, true, accId("1000"), true),
-                LedgerAccountEntity(accId("1125"), companyId, "1125", "ذمم مستأجرين (إيجار تشغيلي)", "Tenant Receivables (Operating)", "asset", "debit", currencyCode, false, true, accId("1000"), true),
-                LedgerAccountEntity(accId("1128"), companyId, "1128", "ذمم عقود إيجار منتهي بالتمليك", "Lease-to-Own Receivables", "asset", "debit", currencyCode, false, true, accId("1000"), true),
-                LedgerAccountEntity(accId("1210"), companyId, "1210", "مخزون البضاعة", "Inventory", "asset", "debit", currencyCode, false, true, accId("1000"), true),
-                LedgerAccountEntity(accId("1250"), companyId, "1250", "أصول ومعدات مؤجّرة", "Rentable Assets & Fleet", "asset", "debit", currencyCode, false, true, accId("1000"), true),
-                LedgerAccountEntity(accId("1510"), companyId, "1510", "الأصول والمعدات الثابتة", "Fixed Assets & Equipment", "asset", "debit", currencyCode, false, true, accId("1000"), true),
-                LedgerAccountEntity(accId("1590"), companyId, "1590", "مجمع الإهلاك", "Accumulated Depreciation", "asset", "credit", currencyCode, false, true, accId("1000"), true),
+            if (opts.includeStarterChartOfAccounts) {
+                val accounts = mutableListOf(
+                    LedgerAccountEntity(accId("1000"), companyId, "1000", "الأصول", "Assets", "asset", "debit", currencyCode, false, true, null, false),
+                    LedgerAccountEntity(accId("2000"), companyId, "2000", "الالتزامات", "Liabilities", "liability", "credit", currencyCode, false, true, null, false),
+                    LedgerAccountEntity(accId("3000"), companyId, "3000", "حقوق الملكية", "Equity", "equity", "credit", currencyCode, false, true, null, false),
+                    LedgerAccountEntity(accId("4000"), companyId, "4000", "الإيرادات", "Revenue", "revenue", "credit", currencyCode, false, true, null, false),
+                    LedgerAccountEntity(accId("5000"), companyId, "5000", "المصروفات والتكاليف", "Expenses & Costs", "expense", "debit", currencyCode, false, true, null, false),
 
-                LedgerAccountEntity(accId("2020"), companyId, "2020", "ذمم الموردين", "Accounts Payable", "liability", "credit", currencyCode, false, true, accId("2000"), true),
-                LedgerAccountEntity(accId("2110"), companyId, "2110", "ضريبة القيمة المضافة / المبيعات", "VAT / Sales Tax Payable", "liability", "credit", currencyCode, false, true, accId("2000"), true),
-                LedgerAccountEntity(accId("2150"), companyId, "2150", "أمانات وتأمينات مستأجرين مستردة", "Tenant Security Deposits (Liability)", "liability", "credit", currencyCode, false, true, accId("2000"), true),
-                LedgerAccountEntity(accId("2160"), companyId, "2160", "إيرادات إيجار مقدمة (غير مكتسبة)", "Unearned Rental Revenue", "liability", "credit", currencyCode, false, true, accId("2000"), true),
-                LedgerAccountEntity(accId("2165"), companyId, "2165", "إيرادات إيجار تمليكي مؤجلة", "Deferred Lease-to-Own Revenue", "liability", "credit", currencyCode, false, true, accId("2000"), true),
-                LedgerAccountEntity(accId("2210"), companyId, "2210", "الرواتب المستحقة", "Salaries Payable", "liability", "credit", currencyCode, false, true, accId("2000"), true),
-                LedgerAccountEntity(accId("2220"), companyId, "2220", "مستحقات عهد ومصروفات الموظفين", "Employee Expense Claims Payable", "liability", "credit", currencyCode, false, true, accId("2000"), true),
+                    LedgerAccountEntity(accId("1010"), companyId, "1010", "الصندوق الرئيسي ($currencyCode)", "Main Cashbox ($currencyCode)", "asset", "debit", currencyCode, false, true, accId("1000"), true),
+                    LedgerAccountEntity(accId("1040"), companyId, "1040", "الحساب البنكي الرئيسي ($currencyCode)", "Main Bank Account ($currencyCode)", "asset", "debit", currencyCode, false, true, accId("1000"), true),
+                    LedgerAccountEntity(accId("1110"), companyId, "1110", "ذمم العملاء", "Accounts Receivable", "asset", "debit", currencyCode, false, true, accId("1000"), true),
+                    LedgerAccountEntity(accId("1125"), companyId, "1125", "ذمم مستأجرين (إيجار تشغيلي)", "Tenant Receivables (Operating)", "asset", "debit", currencyCode, false, true, accId("1000"), true),
+                    LedgerAccountEntity(accId("1128"), companyId, "1128", "ذمم عقود إيجار منتهي بالتمليك", "Lease-to-Own Receivables", "asset", "debit", currencyCode, false, true, accId("1000"), true),
+                    LedgerAccountEntity(accId("1210"), companyId, "1210", "مخزون البضاعة", "Inventory", "asset", "debit", currencyCode, false, true, accId("1000"), true),
+                    LedgerAccountEntity(accId("1250"), companyId, "1250", "أصول ومعدات مؤجّرة", "Rentable Assets & Fleet", "asset", "debit", currencyCode, false, true, accId("1000"), true),
+                    LedgerAccountEntity(accId("1510"), companyId, "1510", "الأصول والمعدات الثابتة", "Fixed Assets & Equipment", "asset", "debit", currencyCode, false, true, accId("1000"), true),
+                    LedgerAccountEntity(accId("1590"), companyId, "1590", "مجمع الإهلاك", "Accumulated Depreciation", "asset", "credit", currencyCode, false, true, accId("1000"), true),
 
-                LedgerAccountEntity(accId("3010"), companyId, "3010", "رأس المال", "Owner Capital", "equity", "credit", currencyCode, false, true, accId("3000"), true),
-                LedgerAccountEntity(accId("3100"), companyId, "3100", "الأرباح المبقاة", "Retained Earnings", "equity", "credit", currencyCode, false, true, accId("3000"), true),
+                    LedgerAccountEntity(accId("2020"), companyId, "2020", "ذمم الموردين", "Accounts Payable", "liability", "credit", currencyCode, false, true, accId("2000"), true),
+                    LedgerAccountEntity(accId("2110"), companyId, "2110", "ضريبة القيمة المضافة / المبيعات", "VAT / Sales Tax Payable", "liability", "credit", currencyCode, false, true, accId("2000"), true),
+                    LedgerAccountEntity(accId("2150"), companyId, "2150", "أمانات وتأمينات مستأجرين مستردة", "Tenant Security Deposits (Liability)", "liability", "credit", currencyCode, false, true, accId("2000"), true),
+                    LedgerAccountEntity(accId("2160"), companyId, "2160", "إيرادات إيجار مقدمة (غير مكتسبة)", "Unearned Rental Revenue", "liability", "credit", currencyCode, false, true, accId("2000"), true),
+                    LedgerAccountEntity(accId("2165"), companyId, "2165", "إيرادات إيجار تمليكي مؤجلة", "Deferred Lease-to-Own Revenue", "liability", "credit", currencyCode, false, true, accId("2000"), true),
+                    LedgerAccountEntity(accId("2210"), companyId, "2210", "الرواتب المستحقة", "Salaries Payable", "liability", "credit", currencyCode, false, true, accId("2000"), true),
+                    LedgerAccountEntity(accId("2220"), companyId, "2220", "مستحقات عهد ومصروفات الموظفين", "Employee Expense Claims Payable", "liability", "credit", currencyCode, false, true, accId("2000"), true),
 
-                LedgerAccountEntity(accId("4010"), companyId, "4010", "إيرادات المبيعات والخدمات", "Sales & Service Revenue", "revenue", "credit", currencyCode, false, true, accId("4000"), true),
-                LedgerAccountEntity(accId("4150"), companyId, "4150", "إيرادات التأجير التشغيلي", "Operating Rental Revenue", "revenue", "credit", currencyCode, false, true, accId("4000"), true),
-                LedgerAccountEntity(accId("4155"), companyId, "4155", "إيرادات عقود الإيجار المنتهي بالتمليك", "Lease-to-Own Revenue", "revenue", "credit", currencyCode, false, true, accId("4000"), true),
-                LedgerAccountEntity(accId("4210"), companyId, "4210", "فروق تقييم وتحويل العملات", "FX Gain / Loss", "revenue", "credit", currencyCode, false, true, accId("4000"), true),
-                LedgerAccountEntity(accId("4220"), companyId, "4220", "أرباح وخسائر استبعاد الأصول", "Asset Disposal Gain / Loss", "revenue", "credit", currencyCode, false, true, accId("4000"), true),
+                    LedgerAccountEntity(accId("3010"), companyId, "3010", "رأس المال", "Owner Capital", "equity", "credit", currencyCode, false, true, accId("3000"), true),
+                    LedgerAccountEntity(accId("3100"), companyId, "3100", "الأرباح المبقاة", "Retained Earnings", "equity", "credit", currencyCode, false, true, accId("3000"), true),
 
-                LedgerAccountEntity(accId("5010"), companyId, "5010", "مصروفات عامة وتشغيلية", "General Operating Expenses", "expense", "debit", currencyCode, false, true, accId("5000"), true),
-                LedgerAccountEntity(accId("5110"), companyId, "5110", "تكلفة البضاعة المباعة", "Cost of Goods Sold", "expense", "debit", currencyCode, false, true, accId("5000"), true),
-                LedgerAccountEntity(accId("5210"), companyId, "5210", "مصروف الإهلاك", "Depreciation Expense", "expense", "debit", currencyCode, false, true, accId("5000"), true),
-                LedgerAccountEntity(accId("5250"), companyId, "5250", "مصروفات صيانة وتشغيل الأصول المؤجّرة", "Rentable Asset Maintenance & Operating", "expense", "debit", currencyCode, false, true, accId("5000"), true),
-                LedgerAccountEntity(accId("5260"), companyId, "5260", "تكلفة أصول مملّكة بعقود إيجار تمليكي", "Cost of Assets Transferred Under Lease-to-Own", "expense", "debit", currencyCode, false, true, accId("5000"), true),
-                LedgerAccountEntity(accId("5310"), companyId, "5310", "مصروف الرواتب والأجور", "Payroll Expense", "expense", "debit", currencyCode, false, true, accId("5000"), true),
-                LedgerAccountEntity(accId("5410"), companyId, "5410", "فروق جرد الصندوق", "Cash Over/Short Variance", "expense", "debit", currencyCode, false, true, accId("5000"), true),
+                    LedgerAccountEntity(accId("4010"), companyId, "4010", "إيرادات المبيعات والخدمات", "Sales & Service Revenue", "revenue", "credit", currencyCode, false, true, accId("4000"), true),
+                    LedgerAccountEntity(accId("4150"), companyId, "4150", "إيرادات التأجير التشغيلي", "Operating Rental Revenue", "revenue", "credit", currencyCode, false, true, accId("4000"), true),
+                    LedgerAccountEntity(accId("4155"), companyId, "4155", "إيرادات عقود الإيجار المنتهي بالتمليك", "Lease-to-Own Revenue", "revenue", "credit", currencyCode, false, true, accId("4000"), true),
+                    LedgerAccountEntity(accId("4210"), companyId, "4210", "فروق تقييم وتحويل العملات", "FX Gain / Loss", "revenue", "credit", currencyCode, false, true, accId("4000"), true),
+                    LedgerAccountEntity(accId("4220"), companyId, "4220", "أرباح وخسائر استبعاد الأصول", "Asset Disposal Gain / Loss", "revenue", "credit", currencyCode, false, true, accId("4000"), true),
 
-                LedgerAccountEntity(accId("9010"), companyId, "9010", "مركز الصرف — $currencyCode", "FX Position — $currencyCode", "fx_position", "debit", currencyCode, true, true, null, true)
-            )
+                    LedgerAccountEntity(accId("5010"), companyId, "5010", "مصروفات عامة وتشغيلية", "General Operating Expenses", "expense", "debit", currencyCode, false, true, accId("5000"), true),
+                    LedgerAccountEntity(accId("5110"), companyId, "5110", "تكلفة البضاعة المباعة", "Cost of Goods Sold", "expense", "debit", currencyCode, false, true, accId("5000"), true),
+                    LedgerAccountEntity(accId("5150"), companyId, "5150", "فروقات الجرد المخزني", "Inventory Count Variance", "expense", "debit", currencyCode, false, true, accId("5000"), true),
+                    LedgerAccountEntity(accId("5210"), companyId, "5210", "مصروف الإهلاك", "Depreciation Expense", "expense", "debit", currencyCode, false, true, accId("5000"), true),
+                    LedgerAccountEntity(accId("5250"), companyId, "5250", "مصروفات صيانة وتشغيل الأصول المؤجّرة", "Rentable Asset Maintenance & Operating", "expense", "debit", currencyCode, false, true, accId("5000"), true),
+                    LedgerAccountEntity(accId("5260"), companyId, "5260", "تكلفة أصول مملّكة بعقود إيجار تمليكي", "Cost of Assets Transferred Under Lease-to-Own", "expense", "debit", currencyCode, false, true, accId("5000"), true),
+                    LedgerAccountEntity(accId("5310"), companyId, "5310", "مصروف الرواتب والأجور", "Payroll Expense", "expense", "debit", currencyCode, false, true, accId("5000"), true),
+                    LedgerAccountEntity(accId("5410"), companyId, "5410", "فروق جرد الصندوق", "Cash Over/Short Variance", "expense", "debit", currencyCode, false, true, accId("5000"), true),
 
-            // Add FX position accounts for any extra currencies selected
-            cmd.extraCurrencies
-                .filter { it.code.uppercase() != currencyCode && it.code.isNotBlank() }
-                .distinctBy { it.code.uppercase() }
-                .forEachIndexed { idx, extra ->
-                    val extCode = extra.code.uppercase()
-                    val codeNum = (9020 + idx * 10).toString()
-                    accounts.add(
-                        LedgerAccountEntity(
-                            accId(codeNum),
+                    LedgerAccountEntity(accId("9010"), companyId, "9010", "مركز الصرف — $currencyCode", "FX Position — $currencyCode", "fx_position", "debit", currencyCode, true, true, null, true)
+                )
+
+                cmd.extraCurrencies
+                    .filter { it.code.uppercase() != currencyCode && it.code.isNotBlank() }
+                    .distinctBy { it.code.uppercase() }
+                    .forEachIndexed { idx, extra ->
+                        val extCode = extra.code.uppercase()
+                        val codeNum = (9020 + idx * 10).toString()
+                        accounts.add(
+                            LedgerAccountEntity(
+                                accId(codeNum),
+                                companyId,
+                                codeNum,
+                                "مركز الصرف — $extCode",
+                                "FX Position — $extCode",
+                                "fx_position",
+                                "debit",
+                                extCode,
+                                true,
+                                true,
+                                null,
+                                true
+                            )
+                        )
+                    }
+
+                accounts.forEach { ledgerDao.insertAccount(it) }
+
+                if (opts.includeDefaultPostingMaps) {
+                    val maps = listOf(
+                        PostingMapEntity("pm-$shortPrefix-sales", companyId, PostingMapKeys.SALES_REVENUE, 1, accId("4010"), "إيرادات المبيعات", "Sales Revenue", true, nowIso),
+                        PostingMapEntity("pm-$shortPrefix-ar", companyId, PostingMapKeys.AR_CONTROL, 1, accId("1110"), "حساب مراقبة ذمم العملاء", "Accounts Receivable Control", true, nowIso),
+                        PostingMapEntity("pm-$shortPrefix-ap", companyId, PostingMapKeys.AP_CONTROL, 1, accId("2020"), "حساب مراقبة ذمم الموردين", "Accounts Payable Control", true, nowIso),
+                        PostingMapEntity("pm-$shortPrefix-inv", companyId, PostingMapKeys.INVENTORY_ASSET, 1, accId("1210"), "حساب المخزون", "Inventory Asset", true, nowIso),
+                        PostingMapEntity("pm-$shortPrefix-cogs", companyId, PostingMapKeys.COGS_EXPENSE, 1, accId("5110"), "تكلفة البضاعة المباعة", "Cost of Goods Sold", true, nowIso),
+                        PostingMapEntity("pm-$shortPrefix-invvar", companyId, PostingMapKeys.INVENTORY_VARIANCE, 1, accId("5150"), "فروقات الجرد المخزني", "Inventory Count Variance", true, nowIso),
+                        PostingMapEntity("pm-$shortPrefix-vat", companyId, PostingMapKeys.VAT_PAYABLE, 1, accId("2110"), "الضريبة المستحقة", "VAT / Sales Tax Payable", true, nowIso),
+                        PostingMapEntity("pm-$shortPrefix-fx", companyId, PostingMapKeys.FX_GAIN_LOSS, 1, accId("4210"), "فروق العملة", "FX Gain / Loss", true, nowIso),
+                        PostingMapEntity("pm-$shortPrefix-re", companyId, PostingMapKeys.RETAINED_EARNINGS, 1, accId("3100"), "الأرباح المبقاة", "Retained Earnings", true, nowIso),
+                        PostingMapEntity("pm-$shortPrefix-open", companyId, PostingMapKeys.OPENING_EQUITY, 1, accId("3010"), "حقوق الملكية الافتتاحية", "Opening Equity", true, nowIso),
+                        PostingMapEntity("pm-$shortPrefix-payexp", companyId, PostingMapKeys.PAYROLL_EXPENSE, 1, accId("5310"), "مصروف الرواتب", "Payroll Expense", true, nowIso),
+                        PostingMapEntity("pm-$shortPrefix-paypay", companyId, PostingMapKeys.PAYROLL_PAYABLE, 1, accId("2210"), "الرواتب المستحقة", "Payroll Payable", true, nowIso),
+                        PostingMapEntity("pm-$shortPrefix-cashvar", companyId, PostingMapKeys.CASH_VARIANCE, 1, accId("5410"), "فروق الصندوق", "Cash Variance", true, nowIso),
+                        PostingMapEntity("pm-$shortPrefix-fadisp", companyId, PostingMapKeys.ASSET_DISPOSAL_GAIN_LOSS, 1, accId("4220"), "أرباح/خسائر استبعاد الأصول", "Asset Disposal Gain/Loss", true, nowIso),
+                        PostingMapEntity("pm-$shortPrefix-exppay", companyId, PostingMapKeys.EXPENSE_PAYABLE, 1, accId("2220"), "مستحقات مصروفات الموظفين", "Expense Claims Payable", true, nowIso),
+                        PostingMapEntity("pm-$shortPrefix-rentar", companyId, PostingMapKeys.RENTAL_RECEIVABLE, 1, accId("1125"), "ذمم مستأجرين (إيجار تشغيلي)", "Tenant Receivables", true, nowIso),
+                        PostingMapEntity("pm-$shortPrefix-ltoar", companyId, PostingMapKeys.LEASE_TO_OWN_RECEIVABLE, 1, accId("1128"), "ذمم الإيجار المنتهي بالتمليك", "Lease-to-Own Receivables", true, nowIso),
+                        PostingMapEntity("pm-$shortPrefix-rentast", companyId, PostingMapKeys.RENTABLE_ASSETS, 1, accId("1250"), "أصول ومعدات مؤجّرة", "Rentable Assets", true, nowIso),
+                        PostingMapEntity("pm-$shortPrefix-rentdep", companyId, PostingMapKeys.TENANT_SECURITY_DEPOSITS, 1, accId("2150"), "أمانات وتأمينات مستأجرين", "Tenant Security Deposits", true, nowIso),
+                        PostingMapEntity("pm-$shortPrefix-rentun", companyId, PostingMapKeys.UNEARNED_RENTAL_REVENUE, 1, accId("2160"), "إيرادات إيجار مقدمة", "Unearned Rental Revenue", true, nowIso),
+                        PostingMapEntity("pm-$shortPrefix-ltodef", companyId, PostingMapKeys.DEFERRED_LEASE_REVENUE, 1, accId("2165"), "إيرادات إيجار تمليكي مؤجلة", "Deferred Lease Revenue", true, nowIso),
+                        PostingMapEntity("pm-$shortPrefix-rentrev", companyId, PostingMapKeys.OPERATING_RENTAL_REVENUE, 1, accId("4150"), "إيرادات التأجير التشغيلي", "Operating Rental Revenue", true, nowIso),
+                        PostingMapEntity("pm-$shortPrefix-ltorev", companyId, PostingMapKeys.LEASE_TO_OWN_REVENUE, 1, accId("4155"), "إيرادات الإيجار المنتهي بالتمليك", "Lease-to-Own Revenue", true, nowIso),
+                        PostingMapEntity("pm-$shortPrefix-rentmnt", companyId, PostingMapKeys.RENTAL_MAINTENANCE_EXPENSE, 1, accId("5250"), "صيانة وتشغيل الأصول المؤجّرة", "Rentable Asset Maintenance", true, nowIso),
+                        PostingMapEntity("pm-$shortPrefix-ltocost", companyId, PostingMapKeys.RENTAL_OWNERSHIP_TRANSFER_COST, 1, accId("5260"), "تكلفة أصول مملّكة بعقود إيجار تمليكي", "Cost of Assets Transferred (Lease-to-Own)", true, nowIso)
+                    )
+                    maps.forEach { enterpriseDao.upsertPostingMap(it) }
+                }
+
+                // Configurable Tax Rates (CON-13): never auto-seed regional 5%/15% unless explicitly opted in
+                if (cmd.defaultTaxBps > 0) {
+                    val pct = cmd.defaultTaxBps / 100
+                    commercialDao.insertTaxRate(TaxRateEntity("tax-$shortPrefix-0", companyId, "EXEMPT-0", "معفى من الضريبة (0%)", "Tax Exempt (0%)", 0, accId("2110")))
+                    commercialDao.insertTaxRate(
+                        TaxRateEntity(
+                            "tax-$shortPrefix-def",
                             companyId,
-                            codeNum,
-                            "مركز الصرف — $extCode",
-                            "FX Position — $extCode",
-                            "fx_position",
-                            "debit",
-                            extCode,
-                            true,
-                            true,
-                            null,
-                            true
+                            "VAT-$pct",
+                            "ضريبة القيمة المضافة ($pct%)",
+                            "VAT ($pct%)",
+                            cmd.defaultTaxBps,
+                            accId("2110")
+                        )
+                    )
+                } else if (opts.includeOptionalPresetTaxRates) {
+                    commercialDao.insertTaxRate(TaxRateEntity("tax-$shortPrefix-0", companyId, "EXEMPT-0", "معفى من الضريبة (0%)", "Tax Exempt (0%)", 0, accId("2110")))
+                    commercialDao.insertTaxRate(TaxRateEntity("tax-$shortPrefix-5", companyId, "TAX-5", "ضريبة المبيعات (5%)", "Sales Tax (5%)", 500, accId("2110")))
+                    commercialDao.insertTaxRate(TaxRateEntity("tax-$shortPrefix-15", companyId, "VAT-15", "ضريبة القيمة المضافة (15%)", "VAT (15%)", 1500, accId("2110")))
+                }
+            }
+
+            // Optional Starter Warehouse & Treasury tied to Main Branch
+            if (opts.includeStarterTreasuryAndWarehouse) {
+                commercialDao.insertWarehouse(
+                    WarehouseEntity(
+                        id = "wh-$shortPrefix-main",
+                        companyId = companyId,
+                        code = "WH-01",
+                        nameAr = "المستودع الرئيسي",
+                        nameEn = "Main Warehouse",
+                        location = cmd.address.ifBlank { "المقر الرئيسي" },
+                        allowNegativeStock = false,
+                        isActive = true,
+                        branchId = mainBranch.id
+                    )
+                )
+                if (opts.includeStarterChartOfAccounts) {
+                    commercialDao.insertTreasuryAccount(
+                        TreasuryAccountEntity(
+                            id = "trs-$shortPrefix-cash",
+                            companyId = companyId,
+                            accountKind = "cashbox",
+                            nameAr = "الصندوق الرئيسي ($currencyCode)",
+                            nameEn = "Main Cashbox ($currencyCode)",
+                            bankNameAr = "",
+                            ibanOrAccountNo = "CASH-01",
+                            currencyCode = currencyCode,
+                            ledgerAccountId = accId("1010"),
+                            isActive = true,
+                            branchId = mainBranch.id
+                        )
+                    )
+                    commercialDao.insertTreasuryAccount(
+                        TreasuryAccountEntity(
+                            id = "trs-$shortPrefix-bank",
+                            companyId = companyId,
+                            accountKind = "bank",
+                            nameAr = "الحساب البنكي الرئيسي ($currencyCode)",
+                            nameEn = "Main Bank Account ($currencyCode)",
+                            bankNameAr = "الحساب البنكي",
+                            ibanOrAccountNo = "BANK-01",
+                            currencyCode = currencyCode,
+                            ledgerAccountId = accId("1040"),
+                            isActive = true,
+                            branchId = mainBranch.id
                         )
                     )
                 }
-
-            accounts.forEach { ledgerDao.insertAccount(it) }
-
-            // All 14 semantic posting maps wired cleanly to the new company's CoA
-            val maps = listOf(
-                PostingMapEntity("pm-$shortPrefix-sales", companyId, PostingMapKeys.SALES_REVENUE, 1, accId("4010"), "إيرادات المبيعات", "Sales Revenue", true, nowIso),
-                PostingMapEntity("pm-$shortPrefix-ar", companyId, PostingMapKeys.AR_CONTROL, 1, accId("1110"), "حساب مراقبة ذمم العملاء", "Accounts Receivable Control", true, nowIso),
-                PostingMapEntity("pm-$shortPrefix-ap", companyId, PostingMapKeys.AP_CONTROL, 1, accId("2020"), "حساب مراقبة ذمم الموردين", "Accounts Payable Control", true, nowIso),
-                PostingMapEntity("pm-$shortPrefix-inv", companyId, PostingMapKeys.INVENTORY_ASSET, 1, accId("1210"), "حساب المخزون", "Inventory Asset", true, nowIso),
-                PostingMapEntity("pm-$shortPrefix-cogs", companyId, PostingMapKeys.COGS_EXPENSE, 1, accId("5110"), "تكلفة البضاعة المباعة", "Cost of Goods Sold", true, nowIso),
-                PostingMapEntity("pm-$shortPrefix-vat", companyId, PostingMapKeys.VAT_PAYABLE, 1, accId("2110"), "الضريبة المستحقة", "VAT / Sales Tax Payable", true, nowIso),
-                PostingMapEntity("pm-$shortPrefix-fx", companyId, PostingMapKeys.FX_GAIN_LOSS, 1, accId("4210"), "فروق العملة", "FX Gain / Loss", true, nowIso),
-                PostingMapEntity("pm-$shortPrefix-re", companyId, PostingMapKeys.RETAINED_EARNINGS, 1, accId("3100"), "الأرباح المبقاة", "Retained Earnings", true, nowIso),
-                PostingMapEntity("pm-$shortPrefix-open", companyId, PostingMapKeys.OPENING_EQUITY, 1, accId("3010"), "حقوق الملكية الافتتاحية", "Opening Equity", true, nowIso),
-                PostingMapEntity("pm-$shortPrefix-payexp", companyId, PostingMapKeys.PAYROLL_EXPENSE, 1, accId("5310"), "مصروف الرواتب", "Payroll Expense", true, nowIso),
-                PostingMapEntity("pm-$shortPrefix-paypay", companyId, PostingMapKeys.PAYROLL_PAYABLE, 1, accId("2210"), "الرواتب المستحقة", "Payroll Payable", true, nowIso),
-                PostingMapEntity("pm-$shortPrefix-cashvar", companyId, PostingMapKeys.CASH_VARIANCE, 1, accId("5410"), "فروق الصندوق", "Cash Variance", true, nowIso),
-                PostingMapEntity("pm-$shortPrefix-fadisp", companyId, PostingMapKeys.ASSET_DISPOSAL_GAIN_LOSS, 1, accId("4220"), "أرباح/خسائر استبعاد الأصول", "Asset Disposal Gain/Loss", true, nowIso),
-                PostingMapEntity("pm-$shortPrefix-exppay", companyId, PostingMapKeys.EXPENSE_PAYABLE, 1, accId("2220"), "مستحقات مصروفات الموظفين", "Expense Claims Payable", true, nowIso),
-                PostingMapEntity("pm-$shortPrefix-rentar", companyId, PostingMapKeys.RENTAL_RECEIVABLE, 1, accId("1125"), "ذمم مستأجرين (إيجار تشغيلي)", "Tenant Receivables", true, nowIso),
-                PostingMapEntity("pm-$shortPrefix-ltoar", companyId, PostingMapKeys.LEASE_TO_OWN_RECEIVABLE, 1, accId("1128"), "ذمم الإيجار المنتهي بالتمليك", "Lease-to-Own Receivables", true, nowIso),
-                PostingMapEntity("pm-$shortPrefix-rentast", companyId, PostingMapKeys.RENTABLE_ASSETS, 1, accId("1250"), "أصول ومعدات مؤجّرة", "Rentable Assets", true, nowIso),
-                PostingMapEntity("pm-$shortPrefix-rentdep", companyId, PostingMapKeys.TENANT_SECURITY_DEPOSITS, 1, accId("2150"), "أمانات وتأمينات مستأجرين", "Tenant Security Deposits", true, nowIso),
-                PostingMapEntity("pm-$shortPrefix-rentun", companyId, PostingMapKeys.UNEARNED_RENTAL_REVENUE, 1, accId("2160"), "إيرادات إيجار مقدمة", "Unearned Rental Revenue", true, nowIso),
-                PostingMapEntity("pm-$shortPrefix-ltodef", companyId, PostingMapKeys.DEFERRED_LEASE_REVENUE, 1, accId("2165"), "إيرادات إيجار تمليكي مؤجلة", "Deferred Lease Revenue", true, nowIso),
-                PostingMapEntity("pm-$shortPrefix-rentrev", companyId, PostingMapKeys.OPERATING_RENTAL_REVENUE, 1, accId("4150"), "إيرادات التأجير التشغيلي", "Operating Rental Revenue", true, nowIso),
-                PostingMapEntity("pm-$shortPrefix-ltorev", companyId, PostingMapKeys.LEASE_TO_OWN_REVENUE, 1, accId("4155"), "إيرادات الإيجار المنتهي بالتمليك", "Lease-to-Own Revenue", true, nowIso),
-                PostingMapEntity("pm-$shortPrefix-rentmnt", companyId, PostingMapKeys.RENTAL_MAINTENANCE_EXPENSE, 1, accId("5250"), "صيانة وتشغيل الأصول المؤجّرة", "Rentable Asset Maintenance", true, nowIso),
-                PostingMapEntity("pm-$shortPrefix-ltocost", companyId, PostingMapKeys.RENTAL_OWNERSHIP_TRANSFER_COST, 1, accId("5260"), "تكلفة أصول مملّكة بعقود إيجار تمليكي", "Cost of Assets Transferred (Lease-to-Own)", true, nowIso)
-            )
-            maps.forEach { enterpriseDao.upsertPostingMap(it) }
-
-            // Default Tax Rates
-            commercialDao.insertTaxRate(TaxRateEntity("tax-$shortPrefix-0", companyId, "EXEMPT-0", "معفى من الضريبة (0%)", "Tax Exempt (0%)", 0, accId("2110")))
-            if (cmd.defaultTaxBps > 0) {
-                val pct = cmd.defaultTaxBps / 100
-                commercialDao.insertTaxRate(
-                    TaxRateEntity(
-                        "tax-$shortPrefix-def",
-                        companyId,
-                        "VAT-$pct",
-                        "ضريبة القيمة المضافة ($pct%)",
-                        "VAT ($pct%)",
-                        cmd.defaultTaxBps,
-                        accId("2110")
-                    )
-                )
-            } else {
-                commercialDao.insertTaxRate(TaxRateEntity("tax-$shortPrefix-5", companyId, "TAX-5", "ضريبة المبيعات (5%)", "Sales Tax (5%)", 500, accId("2110")))
-                commercialDao.insertTaxRate(TaxRateEntity("tax-$shortPrefix-15", companyId, "VAT-15", "ضريبة القيمة المضافة (15%)", "VAT (15%)", 1500, accId("2110")))
             }
 
-            // Main Warehouse & Main Cashbox tied to Main Branch
-            commercialDao.insertWarehouse(
-                WarehouseEntity(
-                    id = "wh-$shortPrefix-main",
-                    companyId = companyId,
-                    code = "WH-01",
-                    nameAr = "المستودع الرئيسي",
-                    nameEn = "Main Warehouse",
-                    location = cmd.address.ifBlank { "المقر الرئيسي" },
-                    allowNegativeStock = false,
-                    isActive = true,
-                    branchId = mainBranch.id
-                )
-            )
-            commercialDao.insertTreasuryAccount(
-                TreasuryAccountEntity(
-                    id = "trs-$shortPrefix-cash",
-                    companyId = companyId,
-                    accountKind = "cashbox",
-                    nameAr = "الصندوق الرئيسي ($currencyCode)",
-                    nameEn = "Main Cashbox ($currencyCode)",
-                    bankNameAr = "",
-                    ibanOrAccountNo = "CASH-01",
-                    currencyCode = currencyCode,
-                    ledgerAccountId = accId("1010"),
-                    isActive = true,
-                    branchId = mainBranch.id
-                )
-            )
-            commercialDao.insertTreasuryAccount(
-                TreasuryAccountEntity(
-                    id = "trs-$shortPrefix-bank",
-                    companyId = companyId,
-                    accountKind = "bank",
-                    nameAr = "الحساب البنكي الرئيسي ($currencyCode)",
-                    nameEn = "Main Bank Account ($currencyCode)",
-                    bankNameAr = "الحساب البنكي",
-                    ibanOrAccountNo = "BANK-01",
-                    currencyCode = currencyCode,
-                    ledgerAccountId = accId("1040"),
-                    isActive = true,
-                    branchId = mainBranch.id
-                )
-            )
-
-            // Standard rational units of measure
-            enterpriseDao.upsertUnitOfMeasure(UnitOfMeasureEntity(companyId, "EA", "قطعة", "Piece", "EA", 1L, 1L, true))
-            enterpriseDao.upsertUnitOfMeasure(UnitOfMeasureEntity(companyId, "BOX", "صندوق (12)", "Box (12)", "EA", 12L, 1L, true))
-            enterpriseDao.upsertUnitOfMeasure(UnitOfMeasureEntity(companyId, "KG", "كيلوجرام", "Kilogram", "KG", 1L, 1L, true))
+            // Optional Starter Units of Measure
+            if (opts.includeStarterUnitsOfMeasure) {
+                enterpriseDao.upsertUnitOfMeasure(UnitOfMeasureEntity(companyId, "EA", "قطعة", "Piece", "EA", 1L, 1L, true))
+                enterpriseDao.upsertUnitOfMeasure(UnitOfMeasureEntity(companyId, "BOX", "صندوق (12)", "Box (12)", "EA", 12L, 1L, true))
+                enterpriseDao.upsertUnitOfMeasure(UnitOfMeasureEntity(companyId, "KG", "كيلوجرام", "Kilogram", "KG", 1L, 1L, true))
+            }
         }
 
         return ProvisionedCompanyResult(company = company, ownerUser = ownerUser, mainBranch = mainBranch)

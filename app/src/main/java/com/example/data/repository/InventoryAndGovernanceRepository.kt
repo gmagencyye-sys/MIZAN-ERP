@@ -26,6 +26,8 @@ import com.example.domain.model.PostingMapKeys
 import com.example.domain.money.LedgerConstraintException
 import com.example.domain.money.MoneyEngine
 import com.example.domain.money.OperationRequestHashGuard
+import com.example.domain.security.MizanPermission
+import com.example.domain.security.RbacEngine
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import java.time.Instant
@@ -671,14 +673,46 @@ class InventoryAndGovernanceRepository(
         return posted
     }
 
+    /**
+     * Resolves the Inventory Variance GL account strictly via an explicit active posting map
+     * (`PostingMapKeys.INVENTORY_VARIANCE`) pointing to an existing, active, postable account
+     * belonging to [companyId] (ADR-007 / TD-04: zero hardcoded CoA code fallbacks).
+     */
     private suspend fun resolveInventoryVarianceAccountId(companyId: String): String {
         val mapped = enterpriseDao.getActivePostingMap(companyId, PostingMapKeys.INVENTORY_VARIANCE)
-        if (mapped != null) return mapped.accountId
-        val accounts = ledgerDao.getAccounts(companyId).filter { !it.isArchived && it.isPostable }
-        val byCode = accounts.firstOrNull { it.code == "5150" || it.code == "5190" || it.code == "5100" }
-        if (byCode != null) return byCode.id
-        val anyExpense = accounts.firstOrNull { it.accountType == "expense" }
-        return anyExpense?.id ?: accounts.first().id
+            ?: throw LedgerConstraintException(
+                "INVENTORY_VARIANCE_MAP_MISSING",
+                "لم يتم تعيين حساب فروقات الجرد في خرائط الترحيل (INVENTORY_VARIANCE). يرجى ربط حساب مصروف/فروقات قابل للترحيل قبل ترحيل الجرد."
+            )
+        val account = ledgerDao.getAccountById(companyId, mapped.accountId)
+            ?: throw LedgerConstraintException(
+                "INVENTORY_VARIANCE_MAP_INVALID",
+                "حساب فروقات الجرد المرتبط (${mapped.accountId}) غير موجود ضمن دليل حسابات هذه المنشأة."
+            )
+        if (account.isArchived || !account.isActive || !account.isPostable) {
+            throw LedgerConstraintException(
+                "INVENTORY_VARIANCE_MAP_INVALID",
+                "حساب فروقات الجرد المرتبط (${account.code}) مؤرشف أو غير قابل للترحيل."
+            )
+        }
+        return account.id
+    }
+
+    private suspend fun requireAuthorizedCoaActor(
+        companyId: String,
+        actorUserId: String
+    ): LocalUserEntity {
+        val cleanActorId = actorUserId.trim()
+        if (cleanActorId.isEmpty()) {
+            throw LedgerConstraintException("403_RBAC", "Active actorUserId is required for Chart of Accounts governance.")
+        }
+        val persistedMember = enterpriseDao.getLocalUserById(companyId, cleanActorId)
+            ?: throw LedgerConstraintException(
+                "403_RBAC",
+                "Access denied: user '$cleanActorId' is not an active member of company '$companyId'."
+            )
+        RbacEngine.requirePermission(persistedMember, MizanPermission.LEDGER_POST)
+        return persistedMember
     }
 
     // --- Chart of Accounts Tree & Archive Governance ---
@@ -691,8 +725,9 @@ class InventoryAndGovernanceRepository(
         accountType: AccountType,
         parentAccountId: String?,
         isFxPosition: Boolean = false,
-        actorUserId: String = "owner"
+        actorUserId: String
     ): LedgerAccountEntity = db.withTransaction {
+        val verifiedActor = requireAuthorizedCoaActor(companyId, actorUserId)
         val cleanCode = code.trim()
         if (cleanCode.isEmpty() || nameAr.isBlank()) {
             throw LedgerConstraintException("23514", "Account code and Arabic name are required.")
@@ -741,7 +776,7 @@ class InventoryAndGovernanceRepository(
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 action = "create_ledger_account",
                 entityTable = "ledger_accounts",
                 entityId = acc.id,
@@ -755,8 +790,9 @@ class InventoryAndGovernanceRepository(
     suspend fun toggleArchiveAccount(
         companyId: String,
         accountId: String,
-        actorUserId: String = "owner"
+        actorUserId: String
     ): LedgerAccountEntity = db.withTransaction {
+        val verifiedActor = requireAuthorizedCoaActor(companyId, actorUserId)
         val acc = ledgerDao.getAccountById(companyId, accountId)
             ?: throw LedgerConstraintException("23503", "Ledger account not found.")
         val nowIso = Instant.now().toString()
@@ -787,7 +823,7 @@ class InventoryAndGovernanceRepository(
             AuditLogEntity(
                 id = "aud-${UUID.randomUUID()}",
                 companyId = companyId,
-                actorUserId = actorUserId,
+                actorUserId = verifiedActor.id,
                 action = if (archiving) "archive_ledger_account" else "restore_ledger_account",
                 entityTable = "ledger_accounts",
                 entityId = updated.id,
