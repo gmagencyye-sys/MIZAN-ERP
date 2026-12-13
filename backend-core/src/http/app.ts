@@ -14,8 +14,11 @@ import {
   AiInvoiceDraftExtractPayloadSchema,
   AppendExchangeRatePayloadSchema,
   CreateSalesInvoicePayloadSchema,
+  MediaAssetOutputSchema,
   PostJournalEntryPayloadSchema,
   ReverseJournalEntryPayloadSchema,
+  UploadEntityLogoPayloadSchema,
+  UploadMediaImagePayloadSchema,
 } from "../contracts/domain-schemas.js";
 import {
   buildErrorResponseEnvelope,
@@ -34,9 +37,16 @@ import {
   type StoredIdempotencyRecord,
   type StoredJournalEntry,
 } from "../db/persistence-port.js";
+import {
+  buildSafePrivateStorageKey,
+  createInMemoryPrivateMediaStorage,
+  validateBase64ImageUpload,
+  type PrivateMediaStoragePort,
+} from "../security/media-validator.js";
 import { assertPermission } from "../security/permissions.js";
 import { createServerAiGateway, type ServerAiGateway } from "../security/server-ai-gateway.js";
 import {
+  authenticateActivePrincipal,
   authenticateAndResolveContext,
   type MembershipStore,
   type TokenVerifier,
@@ -66,6 +76,7 @@ export interface MizanBackendDeps {
   readonly membershipStore: MembershipStore;
   readonly repo?: BackendCoreRepository;
   readonly persistence?: MizanPersistencePort;
+  readonly mediaStorage?: PrivateMediaStoragePort;
   readonly aiGateway?: ServerAiGateway;
   readonly clock?: ServerClock;
   readonly allowedOrigins?: readonly string[];
@@ -107,6 +118,7 @@ export function createMizanBackendApp(deps: MizanBackendDeps): Hono {
   const persistence: MizanPersistencePort =
     deps.persistence ??
     (deps.repo ? createInMemoryPersistencePort(deps.repo) : createInMemoryPersistencePort(createInMemoryCoreRepository()));
+  const mediaStorage: PrivateMediaStoragePort = deps.mediaStorage ?? createInMemoryPrivateMediaStorage();
   const aiGateway: ServerAiGateway = deps.aiGateway ?? createServerAiGateway({ enabled: false });
 
   // Strict origin handling — NEVER wildcard CORS on authenticated endpoints
@@ -432,6 +444,209 @@ export function createMizanBackendApp(deps: MizanBackendDeps): Hono {
       documentText: parsed.data.document_text,
     });
     return c.json({ ok: true, data: extracted, meta }, 200);
+  });
+
+  // --- User Profile Avatar & Entity Logo Media Services (OD-2026-12-13-04) ---
+  app.put("/api/v1/profile/avatar", async (c) => {
+    const meta = buildMeta(c);
+    const rawBody: unknown = await c.req.json();
+    assertNoSpoofedAttributionFields(rawBody);
+
+    const parsed = UploadMediaImagePayloadSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new MizanApiError("VALIDATION_FAILED", "Invalid profile avatar upload payload.", {
+        field_errors: parsed.error.issues.map((i) => ({
+          path: i.path.join("."),
+          code: i.code,
+          message: i.message,
+        })),
+      });
+    }
+
+    const principal = await authenticateActivePrincipal({
+      authorizationHeader: c.req.header("Authorization"),
+      tokenVerifier: deps.tokenVerifier,
+      membershipStore: deps.membershipStore,
+    });
+
+    const validated = validateBase64ImageUpload({
+      declaredMimeType: parsed.data.mime_type,
+      contentBase64: parsed.data.content_base64,
+      ...(parsed.data.sha256_hex !== undefined ? { expectedSha256Hex: parsed.data.sha256_hex } : {}),
+    });
+
+    if (!persistence.upsertProfileAvatar) {
+      throw new MizanApiError("DEPENDENCY_UNAVAILABLE", "Media persistence port is not enabled.");
+    }
+
+    const assetId = randomUUID();
+    const storageKey = buildSafePrivateStorageKey({
+      scopeType: "user_avatar",
+      ownerScopeId: principal.principalId,
+      assetId,
+      extension: validated.extension,
+    });
+
+    await mediaStorage.putObject(storageKey, validated.buffer, validated.detectedMimeType);
+    const stored = await persistence.upsertProfileAvatar({
+      principal,
+      assetId,
+      storageKey,
+      mimeType: validated.detectedMimeType,
+      sizeBytes: validated.sizeBytes,
+      sha256Hex: validated.sha256Hex,
+      widthPx: parsed.data.width_px ?? null,
+      heightPx: parsed.data.height_px ?? null,
+      nowUtcIso: clock.nowUtcIso(),
+    });
+
+    const data = MediaAssetOutputSchema.parse({
+      id: stored.id,
+      scope_type: stored.scopeType,
+      accounting_entity_id: stored.accountingEntityId,
+      owner_principal_id: stored.ownerPrincipalId,
+      mime_type: stored.mimeType,
+      size_bytes: stored.sizeBytes,
+      sha256_hex: stored.sha256Hex,
+      width_px: stored.widthPx,
+      height_px: stored.heightPx,
+      private_download_path: `/api/v1/profile/avatar`,
+      created_at_utc: stored.createdAtUtc,
+    });
+
+    return c.json({ ok: true, data, meta }, 200);
+  });
+
+  app.put("/api/v1/entities/:aeId/logo", async (c) => {
+    const aeId = c.req.param("aeId");
+    const meta = buildMeta(c);
+    const rawBody: unknown = await c.req.json();
+    assertNoSpoofedAttributionFields(rawBody);
+
+    const parsed = UploadEntityLogoPayloadSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new MizanApiError("VALIDATION_FAILED", "Invalid entity logo upload payload.", {
+        field_errors: parsed.error.issues.map((i) => ({
+          path: i.path.join("."),
+          code: i.code,
+          message: i.message,
+        })),
+      });
+    }
+
+    const ctx = await authenticateAndResolveContext({
+      authorizationHeader: c.req.header("Authorization"),
+      accountingEntityId: aeId,
+      ...(parsed.data.site_id !== undefined ? { siteId: parsed.data.site_id } : {}),
+      tokenVerifier: deps.tokenVerifier,
+      membershipStore: deps.membershipStore,
+    });
+    // Dedicated RBAC check: Owner & Admin ONLY (separate from generic document attachments)
+    assertPermission(ctx.actor.role_code, "entity.logo.write");
+
+    const validated = validateBase64ImageUpload({
+      declaredMimeType: parsed.data.mime_type,
+      contentBase64: parsed.data.content_base64,
+      ...(parsed.data.sha256_hex !== undefined ? { expectedSha256Hex: parsed.data.sha256_hex } : {}),
+    });
+
+    if (!persistence.upsertEntityLogo) {
+      throw new MizanApiError("DEPENDENCY_UNAVAILABLE", "Media persistence port is not enabled.");
+    }
+
+    const assetId = randomUUID();
+    const storageKey = buildSafePrivateStorageKey({
+      scopeType: parsed.data.target_scope,
+      ownerScopeId: aeId,
+      assetId,
+      extension: validated.extension,
+    });
+
+    await mediaStorage.putObject(storageKey, validated.buffer, validated.detectedMimeType);
+    const stored = await persistence.upsertEntityLogo({
+      ctx,
+      assetId,
+      scopeType: parsed.data.target_scope,
+      siteId: ctx.entity.site_id,
+      storageKey,
+      mimeType: validated.detectedMimeType,
+      sizeBytes: validated.sizeBytes,
+      sha256Hex: validated.sha256Hex,
+      widthPx: parsed.data.width_px ?? null,
+      heightPx: parsed.data.height_px ?? null,
+      nowUtcIso: clock.nowUtcIso(),
+      requestId: meta.request_id,
+    });
+
+    const data = MediaAssetOutputSchema.parse({
+      id: stored.id,
+      scope_type: stored.scopeType,
+      accounting_entity_id: stored.accountingEntityId,
+      owner_principal_id: stored.ownerPrincipalId,
+      mime_type: stored.mimeType,
+      size_bytes: stored.sizeBytes,
+      sha256_hex: stored.sha256Hex,
+      width_px: stored.widthPx,
+      height_px: stored.heightPx,
+      private_download_path: `/api/v1/entities/${aeId}/media-assets/${stored.id}`,
+      created_at_utc: stored.createdAtUtc,
+    });
+
+    return c.json({ ok: true, data, meta }, 200);
+  });
+
+  app.get("/api/v1/entities/:aeId/media-assets/:assetId", async (c) => {
+    const aeId = c.req.param("aeId");
+    const assetId = c.req.param("assetId");
+    const meta = buildMeta(c);
+
+    const ctx = await authenticateAndResolveContext({
+      authorizationHeader: c.req.header("Authorization"),
+      accountingEntityId: aeId,
+      tokenVerifier: deps.tokenVerifier,
+      membershipStore: deps.membershipStore,
+    });
+    assertPermission(ctx.actor.role_code, "media_asset.read");
+
+    if (!persistence.getPrivateMediaAsset) {
+      throw new MizanApiError("DEPENDENCY_UNAVAILABLE", "Media persistence port is not enabled.");
+    }
+
+    const stored = await persistence.getPrivateMediaAsset({
+      accountingEntityId: aeId,
+      principalId: ctx.actor.user_id,
+      assetId,
+    });
+    if (!stored) {
+      throw new MizanApiError("NOT_FOUND_OR_FORBIDDEN", "Private media asset not found within authorized scope.", {
+        resource_type: "media_asset",
+      });
+    }
+
+    const binary = await mediaStorage.getObject(stored.storageKey);
+    const data = MediaAssetOutputSchema.parse({
+      id: stored.id,
+      scope_type: stored.scopeType,
+      accounting_entity_id: stored.accountingEntityId,
+      owner_principal_id: stored.ownerPrincipalId,
+      mime_type: stored.mimeType,
+      size_bytes: stored.sizeBytes,
+      sha256_hex: stored.sha256Hex,
+      width_px: stored.widthPx,
+      height_px: stored.heightPx,
+      private_download_path: `/api/v1/entities/${aeId}/media-assets/${stored.id}`,
+      created_at_utc: stored.createdAtUtc,
+    });
+
+    return c.json(
+      {
+        ok: true,
+        data,
+        content_base64: binary ? binary.bytes.toString("base64") : null,
+        meta,
+      },
+      200
+    );
   });
 
   return app;

@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
+import android.app.Activity
 import android.content.Intent
+import android.provider.ContactsContract
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,6 +25,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.EventRepeat
 import androidx.compose.material.icons.filled.Payments
@@ -37,6 +43,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -63,6 +70,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.local.entity.InstallmentItemEntity
+import com.example.domain.device.ContactPickerParser
+import com.example.ui.components.FinancialCalculatorDialog
 import com.example.data.local.entity.InvoiceEntity
 import com.example.data.local.entity.RecurringInvoiceTemplateEntity
 import com.example.domain.export.DocumentExporter
@@ -1093,7 +1102,9 @@ private fun NewPartyDialog(
     onDismiss: () -> Unit,
     onSubmit: (PartyType, String, String, String, String, String, String, Long, String) -> Unit
 ) {
+    val context = LocalContext.current
     val baseCode = state.baseCurrency?.code.orEmpty()
+    val baseScale = state.baseCurrency?.minorUnitScale ?: 2
     var partyType by remember { mutableStateOf(PartyType.CUSTOMER) }
     var code by remember { mutableStateOf("CUS-00${state.commercial.parties.size + 1}") }
     var nameAr by remember { mutableStateOf("") }
@@ -1101,6 +1112,38 @@ private fun NewPartyDialog(
     var taxNo by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
     var creditLimitText by remember { mutableStateOf("500000") }
+    var contactNotice by remember { mutableStateOf<String?>(null) }
+    var showCreditCalc by remember { mutableStateOf(false) }
+
+    // Zero-permission System Contact Picker (Google Play Permissions Minimization compliant — NO READ_CONTACTS)
+    val contactPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val contactUri = result.data?.data
+            if (contactUri != null) {
+                val imported = ContactPickerParser.extractFromPickedPhoneUri(context, contactUri)
+                if (imported != null) {
+                    if (imported.displayName.isNotBlank()) {
+                        nameAr = imported.displayName
+                        if (nameEn.isBlank()) nameEn = imported.displayName
+                    }
+                    if (imported.phoneNumber.isNotBlank()) {
+                        phone = imported.phoneNumber
+                    }
+                    contactNotice = strings.pick(
+                        "تم استيراد جهة الاتصال — راجع البيانات قبل الحفظ.",
+                        "Contact imported — review details before saving."
+                    )
+                } else {
+                    contactNotice = strings.pick(
+                        "لم يتم العثور على اسم أو رقم في جهة الاتصال المختارة.",
+                        "No name or phone number found in the selected contact."
+                    )
+                }
+            }
+        }
+    }
 
     val matchingAccounts = state.core.accounts.filter { it.isPostable && it.currencyCode == baseCode && (it.accountType == "asset" || it.accountType == "liability") }
     var accountId by remember { mutableStateOf(matchingAccounts.firstOrNull()?.id ?: state.core.accounts.firstOrNull { it.isPostable }?.id ?: "") }
@@ -1109,20 +1152,64 @@ private fun NewPartyDialog(
         Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface) {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(strings.newParty, style = MaterialTheme.typography.titleLarge)
+                FilledTonalButton(
+                    onClick = {
+                        contactNotice = null
+                        val pickIntent = Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI)
+                        runCatching {
+                            contactPickerLauncher.launch(pickIntent)
+                        }.onFailure {
+                            contactNotice = strings.pick(
+                                "تطبيق جهات الاتصال غير متاح على هذا الجهاز — يمكنك الإدخال اليدوي.",
+                                "Contacts app unavailable on this device — please enter details manually."
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("btn_import_contact_party")
+                ) {
+                    Icon(Icons.Default.Contacts, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(strings.pick("استيراد من جهات الاتصال (بدون صلاحية عامة)", "Import from Contacts (No Permission)"))
+                }
+                contactNotice?.let { note ->
+                    Text(
+                        text = note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
                 MizanDropdownField(strings.pick("التصنيف", "Type"), partyType.name, PartyType.entries, { it.name }, { partyType = it })
                 OutlinedTextField(code, { code = it }, label = { Text(strings.pick("الرمز", "Code")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(nameAr, { nameAr = it }, label = { Text(strings.pick("الاسم بالعربية", "Arabic Name")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(nameEn, { nameEn = it }, label = { Text(strings.pick("الاسم بالإنجليزية", "English Name")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(phone, { phone = it }, label = { Text(strings.pick("الهاتف", "Phone")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(taxNo, { taxNo = it }, label = { Text(strings.pick("الرقم الضريبي", "Tax Number")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(creditLimitText, { creditLimitText = it }, label = { Text(strings.pick("الحد الائتماني", "Credit Limit")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = creditLimitText,
+                    onValueChange = { creditLimitText = it },
+                    label = { Text(strings.pick("الحد الائتماني", "Credit Limit")) },
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { showCreditCalc = true },
+                            modifier = Modifier.testTag("party_credit_limit_calc")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Calculate,
+                                contentDescription = strings.pick("حساب الحد الائتماني", "Calculate Credit Limit")
+                            )
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 MizanDropdownField(strings.pick("الحساب المحاسبي المرتبط", "Control Account"), matchingAccounts.firstOrNull { it.id == accountId }?.let { "${it.code} — ${if (state.isArabic) it.nameAr else it.nameEn}" } ?: "-", matchingAccounts, { "${it.code} — ${if (state.isArabic) it.nameAr else it.nameEn}" }, { accountId = it.id })
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onDismiss) { Text(strings.cancel) }
                     Spacer(Modifier.width(8.dp))
                     Button(
                         onClick = {
-                            val baseScale = state.baseCurrency?.minorUnitScale ?: 2
                             val limit = runCatching { MoneyEngine.parseMajorToMinor(creditLimitText, baseScale) }.getOrDefault(0L)
                             onSubmit(partyType, code, nameAr, nameEn, taxNo, phone, baseCode, limit, accountId)
                         },
@@ -1131,5 +1218,19 @@ private fun NewPartyDialog(
                 }
             }
         }
+    }
+
+    if (showCreditCalc) {
+        FinancialCalculatorDialog(
+            strings = strings,
+            initialValue = creditLimitText,
+            targetFieldLabel = strings.pick("حساب الحد الائتماني", "Calculate Credit Limit"),
+            targetScale = baseScale,
+            onDismiss = { showCreditCalc = false },
+            onApplyResult = { computed ->
+                creditLimitText = computed
+                showCreditCalc = false
+            }
+        )
     }
 }

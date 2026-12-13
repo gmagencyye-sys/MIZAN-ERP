@@ -155,13 +155,13 @@ describe("Batch 4 — Live PostgreSQL Migrations, 3-Role NOBYPASSRLS, FORCE RLS 
     harness = await createTestDbHarness();
     console.log(`[Batch4 PG Suite] mode=${harness.mode} | ${harness.pgVersion}`);
 
-    // Apply all 6 forward-only migrations and verify idempotent re-run
+    // Apply all 7 forward-only migrations and verify idempotent re-run
     const firstRun = await runForwardOnlyMigrations(harness.adminExec);
-    assert.equal(firstRun.length, 6);
+    assert.equal(firstRun.length, 7);
     assert.ok(firstRun.every((m) => m.newlyApplied === true));
 
     const secondRun = await runForwardOnlyMigrations(harness.adminExec);
-    assert.equal(secondRun.length, 6);
+    assert.equal(secondRun.length, 7);
     assert.ok(secondRun.every((m) => m.newlyApplied === false));
 
     // Seed Principals, Workspaces, Accounting Entities A & B, Legal Entity, Site, Periods, CoA, Party, Warehouse, Item
@@ -325,7 +325,7 @@ describe("Batch 4 — Live PostgreSQL Migrations, 3-Role NOBYPASSRLS, FORCE RLS 
          AND c.relrowsecurity = true
          AND c.relforcerowsecurity = true`
     );
-    assert.equal(rlsRes.rows[0]?.forced_count, 23);
+    assert.equal(rlsRes.rows[0]?.forced_count, 24);
   });
 
   it("Scenario 1 & 2 & 3: posts balanced journal via HTTP->PostgreSQL, replays Idempotency-Key, blocks 409 hash conflict, rejects unbalanced COMMIT, and proves live FORCE RLS + security_invoker view isolation", async () => {
@@ -791,5 +791,70 @@ describe("Batch 4 — Live PostgreSQL Migrations, 3-Role NOBYPASSRLS, FORCE RLS 
         ),
       /LAST_ACTIVE_OWNER_REQUIRED/
     );
+  });
+
+  it("Batch 5 (OD-2026-12-13-04): enforces live PostgreSQL FORCE RLS, magic-byte validation, and RBAC on profile avatars and entity logos", async () => {
+    const pngBase64 = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    ]).toString("base64");
+
+    // 1. Viewer can upload own profile avatar -> 200 & principals.avatar_asset_id updated
+    const viewerAvatarRes = await app.request("/api/v1/profile/avatar", {
+      method: "PUT",
+      headers: { Authorization: tokenViewerA, "Content-Type": "application/json" },
+      body: JSON.stringify({ mime_type: "image/png", content_base64: pngBase64 }),
+    });
+    assert.equal(viewerAvatarRes.status, 200);
+    const avatarJson = (await viewerAvatarRes.json()) as { data: { id: string; scope_type: string } };
+    assert.equal(avatarJson.data.scope_type, "user_avatar");
+
+    // 2. Operator & Viewer CANNOT upload entity logo -> 403 FORBIDDEN
+    const opLogoRes = await app.request(`/api/v1/entities/${aeA}/logo`, {
+      method: "PUT",
+      headers: { Authorization: tokenOperatorA, "Content-Type": "application/json" },
+      body: JSON.stringify({ mime_type: "image/png", content_base64: pngBase64 }),
+    });
+    assert.equal(opLogoRes.status, 403);
+
+    // 3. Spoofed non-image bytes rejected with 422 VALIDATION_FAILED
+    const spoofRes = await app.request(`/api/v1/entities/${aeA}/logo`, {
+      method: "PUT",
+      headers: { Authorization: tokenOwnerA, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mime_type: "image/png",
+        content_base64: Buffer.from("<svg><script>x</script></svg>").toString("base64"),
+      }),
+    });
+    assert.equal(spoofRes.status, 422);
+
+    // 4. Owner uploads valid entity logo -> 200 & stored under FORCE RLS
+    const ownerLogoRes = await app.request(`/api/v1/entities/${aeA}/logo`, {
+      method: "PUT",
+      headers: { Authorization: tokenOwnerA, "Content-Type": "application/json" },
+      body: JSON.stringify({ mime_type: "image/png", content_base64: pngBase64 }),
+    });
+    assert.equal(ownerLogoRes.status, 200);
+    const logoJson = (await ownerLogoRes.json()) as { data: { id: string } };
+
+    // 5. Authorized Tenant A Viewer can read Tenant A logo via private endpoint
+    const viewerReadLogo = await app.request(`/api/v1/entities/${aeA}/media-assets/${logoJson.data.id}`, {
+      method: "GET",
+      headers: { Authorization: tokenViewerA },
+    });
+    assert.equal(viewerReadLogo.status, 200);
+
+    // 6. Cross-tenant isolation: Tenant B Owner sees 0 rows of Tenant A media_assets under FORCE RLS -> 404
+    const crossRead = await app.request(`/api/v1/entities/${aeB}/media-assets/${logoJson.data.id}`, {
+      method: "GET",
+      headers: { Authorization: tokenOwnerB },
+    });
+    assert.equal(crossRead.status, 404);
+
+    // 7. Direct SQL check under Tenant B context confirms 0 visible media_assets from Tenant A
+    const rlsCheck = await withTenantAppTransaction(harness.runner, aeB, (tx) =>
+      tx.query<{ c: number }>(`SELECT COUNT(*)::int AS c FROM public.media_assets`),
+      principalB
+    );
+    assert.equal(rlsCheck.rows[0]?.c, 0);
   });
 });

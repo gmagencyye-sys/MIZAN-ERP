@@ -33,12 +33,20 @@ export interface LiveMembershipRecord {
   readonly entitySnapshot: EntityIdentitySnapshot;
 }
 
+export interface ActivePrincipalRecord {
+  readonly principalId: string;
+  readonly username: string;
+  readonly displayName: string;
+  readonly isActive: boolean;
+}
+
 export interface MembershipStore {
   resolveLiveMembership(
     firebaseUid: string,
     accountingEntityId: string,
     siteId?: string
   ): Promise<LiveMembershipRecord | null>;
+  resolveActivePrincipal?(firebaseUid: string): Promise<ActivePrincipalRecord | null>;
 }
 
 export interface TrustedRequestContext {
@@ -48,14 +56,18 @@ export interface TrustedRequestContext {
   readonly firebaseUid: string;
 }
 
-export async function authenticateAndResolveContext(params: {
-  readonly authorizationHeader: string | undefined;
-  readonly accountingEntityId: string;
-  readonly siteId?: string;
-  readonly tokenVerifier: TokenVerifier;
-  readonly membershipStore: MembershipStore;
-}): Promise<TrustedRequestContext> {
-  const header = params.authorizationHeader?.trim() ?? "";
+export interface AuthenticatedPrincipalContext {
+  readonly principalId: string;
+  readonly username: string;
+  readonly displayName: string;
+  readonly firebaseUid: string;
+}
+
+async function verifyNonAnonymousBearerToken(
+  authorizationHeader: string | undefined,
+  tokenVerifier: TokenVerifier
+): Promise<VerifiedTokenClaims> {
+  const header = authorizationHeader?.trim() ?? "";
   if (!header.startsWith("Bearer ")) {
     throw new MizanApiError("UNAUTHENTICATED", "Missing or malformed Authorization Bearer token.", {
       reason: "MISSING_BEARER_TOKEN",
@@ -70,7 +82,7 @@ export async function authenticateAndResolveContext(params: {
 
   let claims: VerifiedTokenClaims;
   try {
-    claims = await params.tokenVerifier.verifyBearerToken(token);
+    claims = await tokenVerifier.verifyBearerToken(token);
   } catch (err) {
     if (err instanceof MizanApiError) throw err;
     throw new MizanApiError("UNAUTHENTICATED", "Token verification failed.", {
@@ -91,6 +103,46 @@ export async function authenticateAndResolveContext(params: {
       { reason: "ANONYMOUS_AUTH_FORBIDDEN" }
     );
   }
+
+  return claims;
+}
+
+export async function authenticateActivePrincipal(params: {
+  readonly authorizationHeader: string | undefined;
+  readonly tokenVerifier: TokenVerifier;
+  readonly membershipStore: MembershipStore;
+}): Promise<AuthenticatedPrincipalContext> {
+  const claims = await verifyNonAnonymousBearerToken(params.authorizationHeader, params.tokenVerifier);
+  if (!params.membershipStore.resolveActivePrincipal) {
+    throw new MizanApiError("FORBIDDEN", "Principal resolution is not enabled on this membership store.");
+  }
+  const principal = await params.membershipStore.resolveActivePrincipal(claims.firebaseUid);
+  if (!principal) {
+    throw new MizanApiError("UNAUTHENTICATED", "Authenticated principal not found.", {
+      reason: "PRINCIPAL_NOT_FOUND",
+    });
+  }
+  if (!principal.isActive) {
+    throw new MizanApiError("FORBIDDEN", "User principal is suspended or revoked.", {
+      required_action: "profile.avatar.write",
+    });
+  }
+  return {
+    principalId: principal.principalId,
+    username: principal.username,
+    displayName: principal.displayName,
+    firebaseUid: claims.firebaseUid,
+  };
+}
+
+export async function authenticateAndResolveContext(params: {
+  readonly authorizationHeader: string | undefined;
+  readonly accountingEntityId: string;
+  readonly siteId?: string;
+  readonly tokenVerifier: TokenVerifier;
+  readonly membershipStore: MembershipStore;
+}): Promise<TrustedRequestContext> {
+  const claims = await verifyNonAnonymousBearerToken(params.authorizationHeader, params.tokenVerifier);
 
   const membership = await params.membershipStore.resolveLiveMembership(
     claims.firebaseUid,

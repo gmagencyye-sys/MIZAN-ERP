@@ -49,7 +49,9 @@ enum class MizanPermission(val key: String) {
     BACKUP_EXPORT("backup.export"),
     REPORTS_VIEW("reports.view"),
     SETTINGS_MANAGE("settings.manage"),
-    AI_FINANCIAL_ADVISOR("ai.financial_advisor")
+    AI_FINANCIAL_ADVISOR("ai.financial_advisor"),
+    PROFILE_AVATAR_MANAGE("profile.avatar.manage"),
+    ENTITY_LOGO_MANAGE("entity.logo.manage")
 }
 
 /**
@@ -83,7 +85,8 @@ object RbacEngine {
             MizanPermission.APPROVAL_DECIDE,
             MizanPermission.BACKUP_EXPORT,
             MizanPermission.REPORTS_VIEW,
-            MizanPermission.AI_FINANCIAL_ADVISOR
+            MizanPermission.AI_FINANCIAL_ADVISOR,
+            MizanPermission.PROFILE_AVATAR_MANAGE
         ),
         MizanRole.OPERATOR to setOf(
             MizanPermission.POS_OPERATE,
@@ -91,10 +94,12 @@ object RbacEngine {
             MizanPermission.COMMERCIAL_INVOICE,
             MizanPermission.COMMERCIAL_ORDER,
             MizanPermission.EXPENSE_SUBMIT,
-            MizanPermission.REPORTS_VIEW
+            MizanPermission.REPORTS_VIEW,
+            MizanPermission.PROFILE_AVATAR_MANAGE
         ),
         MizanRole.VIEWER to setOf(
-            MizanPermission.REPORTS_VIEW
+            MizanPermission.REPORTS_VIEW,
+            MizanPermission.PROFILE_AVATAR_MANAGE
         )
     )
 

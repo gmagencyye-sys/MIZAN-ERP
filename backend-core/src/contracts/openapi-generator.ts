@@ -207,6 +207,41 @@ export function buildMizanOpenApi31Document(): Record<string, unknown> {
           responses: { "200": { description: "Extracted draft proposal" }, ...standardErrorResponses },
         },
       },
+      "/profile/avatar": {
+        put: {
+          operationId: "uploadProfileAvatar",
+          summary: "Upload authenticated user's own profile avatar (OD-2026-12-13-04: JPEG/PNG/WEBP <= 5 MiB, magic-byte verified)",
+          responses: {
+            "200": { description: "Profile avatar stored privately with verified metadata" },
+            ...standardErrorResponses,
+          },
+        },
+      },
+      "/entities/{ae_id}/logo": {
+        put: {
+          operationId: "uploadEntityLogo",
+          summary: "Upload company/accounting entity/site logo (OD-2026-12-13-04: Owner/Admin entity.logo.write only)",
+          parameters: [aeIdParam],
+          responses: {
+            "200": { description: "Entity logo stored privately under FORCE RLS" },
+            ...standardErrorResponses,
+          },
+        },
+      },
+      "/entities/{ae_id}/media-assets/{asset_id}": {
+        get: {
+          operationId: "getPrivateMediaAsset",
+          summary: "Fetch private media asset metadata/content behind active membership & RLS (never public URLs)",
+          parameters: [
+            aeIdParam,
+            { name: "asset_id", in: "path", required: true, schema: { type: "string", format: "uuid" } },
+          ],
+          responses: {
+            "200": { description: "Authorized private media asset returned" },
+            ...standardErrorResponses,
+          },
+        },
+      },
     },
     components: {
       securitySchemes: {

@@ -69,14 +69,34 @@ const ALL_GENERATED_KEYS: readonly string[] = CORE_RESOURCE_ACTIONS.flatMap(([re
 export const CANONICAL_PERMISSIONS_173: readonly string[] = ALL_GENERATED_KEYS.slice(0, 173);
 export const CANONICAL_PERMISSION_SET = new Set<string>(CANONICAL_PERMISSIONS_173);
 
-const OWNER_PERMS = new Set<string>(CANONICAL_PERMISSIONS_173);
+// Dedicated OD-2026-12-13-04 Media & Profile Identity permissions (separate from generic document attachments)
+export const MEDIA_PROFILE_PERMISSIONS = [
+  "profile.avatar.write",
+  "entity.logo.write",
+  "media_asset.read",
+] as const;
 
-const ADMIN_PERMS = new Set<string>(
-  CANONICAL_PERMISSIONS_173.filter((p) => p !== "export.backup.restore" && p !== "fiscal_period.lock")
-);
+export const RECOGNIZED_PERMISSION_SET = new Set<string>([
+  ...CANONICAL_PERMISSIONS_173,
+  ...MEDIA_PROFILE_PERMISSIONS,
+]);
 
-const ACCOUNTANT_PERMS = new Set<string>(
-  CANONICAL_PERMISSIONS_173.filter(
+const OWNER_PERMS = new Set<string>([
+  ...CANONICAL_PERMISSIONS_173,
+  "profile.avatar.write",
+  "entity.logo.write",
+  "media_asset.read",
+]);
+
+const ADMIN_PERMS = new Set<string>([
+  ...CANONICAL_PERMISSIONS_173.filter((p) => p !== "export.backup.restore" && p !== "fiscal_period.lock"),
+  "profile.avatar.write",
+  "entity.logo.write",
+  "media_asset.read",
+]);
+
+const ACCOUNTANT_PERMS = new Set<string>([
+  ...CANONICAL_PERMISSIONS_173.filter(
     (p) =>
       p.endsWith(".read") ||
       p.startsWith("journal_draft.") ||
@@ -101,8 +121,10 @@ const ACCOUNTANT_PERMS = new Set<string>(
       p === "export.pdf" ||
       p === "ai.advisor.read" ||
       p === "ai.scanner.extract"
-  )
-);
+  ),
+  "profile.avatar.write",
+  "media_asset.read",
+]);
 
 const OPERATOR_PERMS = new Set<string>([
   "workspace.read",
@@ -132,18 +154,22 @@ const OPERATOR_PERMS = new Set<string>([
   "attachment.read",
   "attachment.upload",
   "ai.scanner.extract",
+  "profile.avatar.write",
+  "media_asset.read",
 ]);
 
-const VIEWER_PERMS = new Set<string>(
-  CANONICAL_PERMISSIONS_173.filter(
+const VIEWER_PERMS = new Set<string>([
+  ...CANONICAL_PERMISSIONS_173.filter(
     (p) =>
       p.endsWith(".read") &&
       !p.includes("cost") &&
       !p.includes("margin") &&
       !p.startsWith("audit_event.") &&
       !p.startsWith("ai.")
-  )
-);
+  ),
+  "profile.avatar.write",
+  "media_asset.read",
+]);
 
 const ROLE_PERMISSION_MAP: Readonly<Record<RoleCode, ReadonlySet<string>>> = {
   owner: OWNER_PERMS,
@@ -154,7 +180,7 @@ const ROLE_PERMISSION_MAP: Readonly<Record<RoleCode, ReadonlySet<string>>> = {
 };
 
 export function hasPermission(role: RoleCode, permission: string): boolean {
-  if (!CANONICAL_PERMISSION_SET.has(permission)) {
+  if (!RECOGNIZED_PERMISSION_SET.has(permission)) {
     return false; // Deny-by-Default for any unknown permission key
   }
   return ROLE_PERMISSION_MAP[role].has(permission);

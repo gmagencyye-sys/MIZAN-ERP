@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Warning
@@ -62,6 +63,7 @@ import com.example.domain.model.PaymentSplitCommand
 import com.example.domain.model.PostInvoiceCommand
 import com.example.domain.model.SaveInvoiceDraftCommand
 import com.example.domain.money.MoneyEngine
+import com.example.ui.components.FinancialCalculatorDialog
 import com.example.ui.components.MizanAmountText
 import com.example.ui.components.MizanDropdownField
 import com.example.ui.components.MizanStatusBadge
@@ -144,6 +146,9 @@ fun CommercialInvoiceEditorSheet(
     var pendingDupMatches by remember { mutableStateOf<List<NearDuplicateMatch>>(emptyList()) }
     var showOverpaymentChoiceDialog by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
+
+    // Inline exact financial calculator target: Triple(label, initialValue, Pair(scale, onApply))
+    var calcTarget by remember { mutableStateOf<Triple<String, String, Pair<Int, (String) -> Unit>>?>(null) }
 
     val curMeta = currencies.firstOrNull { it.code == selectedCurrency }
     val curScale = curMeta?.minorUnitScale ?: 2
@@ -552,8 +557,30 @@ fun CommercialInvoiceEditorSheet(
                                     value = row.unitPriceText,
                                     onValueChange = { rows[idx] = row.copy(unitPriceText = it) },
                                     label = { Text(strings.pick("السعر", "Price")) },
+                                    trailingIcon = {
+                                        IconButton(
+                                            onClick = {
+                                                val targetUid = row.uid
+                                                calcTarget = Triple(
+                                                    strings.pick("حساب السعر — سطر #${idx + 1}", "Calculate Price — Line #${idx + 1}"),
+                                                    row.unitPriceText,
+                                                    curScale to { res ->
+                                                        val i = rows.indexOfFirst { it.uid == targetUid }
+                                                        if (i >= 0) rows[i] = rows[i].copy(unitPriceText = res)
+                                                    }
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("inv_line_price_calc_$idx")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Calculate,
+                                                contentDescription = strings.pick("آلة حاسبة للسعر", "Price Calculator"),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    },
                                     singleLine = true,
-                                    modifier = Modifier.weight(1.2f)
+                                    modifier = Modifier.weight(1.35f)
                                 )
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -561,8 +588,30 @@ fun CommercialInvoiceEditorSheet(
                                     value = row.discountText,
                                     onValueChange = { rows[idx] = row.copy(discountText = it) },
                                     label = { Text(strings.pick("خصم", "Disc")) },
+                                    trailingIcon = {
+                                        IconButton(
+                                            onClick = {
+                                                val targetUid = row.uid
+                                                calcTarget = Triple(
+                                                    strings.pick("حساب الخصم — سطر #${idx + 1}", "Calculate Discount — Line #${idx + 1}"),
+                                                    row.discountText,
+                                                    curScale to { res ->
+                                                        val i = rows.indexOfFirst { it.uid == targetUid }
+                                                        if (i >= 0) rows[i] = rows[i].copy(discountText = res)
+                                                    }
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("inv_line_discount_calc_$idx")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Calculate,
+                                                contentDescription = strings.pick("آلة حاسبة للخصم", "Discount Calculator"),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    },
                                     singleLine = true,
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier.weight(1.1f)
                                 )
                                 MizanDropdownField(
                                     label = strings.pick("الضريبة", "Tax"),
@@ -817,6 +866,20 @@ fun CommercialInvoiceEditorSheet(
                 TextButton(onClick = { pendingDupMatches = emptyList() }) {
                     Text(strings.cancel)
                 }
+            }
+        )
+    }
+
+    calcTarget?.let { (label, initVal, scaleAndApply) ->
+        FinancialCalculatorDialog(
+            strings = strings,
+            initialValue = initVal,
+            targetFieldLabel = label,
+            targetScale = scaleAndApply.first,
+            onDismiss = { calcTarget = null },
+            onApplyResult = { computed ->
+                scaleAndApply.second(computed)
+                calcTarget = null
             }
         )
     }

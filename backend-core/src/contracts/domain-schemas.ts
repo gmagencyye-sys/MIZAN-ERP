@@ -169,3 +169,46 @@ export const AiInvoiceDraftExtractPayloadSchema = z.strictObject({
   // Explicitly disallow any attempt to request automated ledger posting
   auto_post: z.literal(false).optional(),
 });
+
+// --- Device Integration & User Media Services (OD-2026-12-13-04) ---
+
+export const AllowedMediaMimeTypeSchema = z.enum(["image/jpeg", "image/png", "image/webp"]);
+
+export const UploadMediaImagePayloadSchema = z.strictObject({
+  mime_type: AllowedMediaMimeTypeSchema,
+  content_base64: z.string().min(16).max(7_000_000),
+  sha256_hex: z
+    .string()
+    .regex(/^[a-fA-F0-9]{64}$/, "sha256_hex must be a 64-character hex digest.")
+    .optional(),
+  width_px: z.number().int().min(1).max(8192).optional(),
+  height_px: z.number().int().min(1).max(8192).optional(),
+});
+
+export const UploadEntityLogoPayloadSchema = z.strictObject({
+  target_scope: z.enum(["entity_logo", "legal_entity_logo", "site_logo"]).default("entity_logo"),
+  site_id: z.string().uuid().optional(),
+  mime_type: AllowedMediaMimeTypeSchema,
+  content_base64: z.string().min(16).max(7_000_000),
+  sha256_hex: z
+    .string()
+    .regex(/^[a-fA-F0-9]{64}$/, "sha256_hex must be a 64-character hex digest.")
+    .optional(),
+  width_px: z.number().int().min(1).max(8192).optional(),
+  height_px: z.number().int().min(1).max(8192).optional(),
+});
+
+export const MediaAssetOutputSchema = z.strictObject({
+  id: z.string().uuid(),
+  scope_type: z.enum(["user_avatar", "entity_logo", "legal_entity_logo", "site_logo"]),
+  accounting_entity_id: z.string().uuid().nullable(),
+  owner_principal_id: z.string().uuid(),
+  mime_type: AllowedMediaMimeTypeSchema,
+  size_bytes: z.number().int().min(1).max(5_242_880),
+  sha256_hex: z.string().regex(/^[a-f0-9]{64}$/),
+  width_px: z.number().int().nullable(),
+  height_px: z.number().int().nullable(),
+  private_download_path: z.string().startsWith("/api/v1/"),
+  created_at_utc: IsoUtcTimestampSchema,
+});
+

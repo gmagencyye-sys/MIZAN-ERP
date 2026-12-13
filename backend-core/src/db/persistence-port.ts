@@ -35,8 +35,9 @@ export type PostJournalEntryPayload = z.infer<typeof PostJournalEntryPayloadSche
 export type ReverseJournalEntryPayload = z.infer<typeof ReverseJournalEntryPayloadSchema>;
 export type CreateSalesInvoicePayload = z.infer<typeof CreateSalesInvoicePayloadSchema>;
 import { MizanApiError, type ResponseMeta } from "../contracts/error-catalog.js";
+import type { AllowedImageMimeType } from "../security/media-validator.js";
 import { projectSensitiveFields } from "../security/permissions.js";
-import type { TrustedRequestContext } from "../security/trusted-context.js";
+import type { AuthenticatedPrincipalContext, TrustedRequestContext } from "../security/trusted-context.js";
 
 /**
  * MIZAN ERP — Hexagonal Persistence Port (ADR-023 / Batch 4)
@@ -99,6 +100,20 @@ export interface StoredIdempotencyRecord {
   readonly responseBody: Record<string, unknown>;
 }
 
+export interface StoredMediaAsset {
+  readonly id: string;
+  readonly scopeType: "user_avatar" | "entity_logo" | "legal_entity_logo" | "site_logo";
+  readonly accountingEntityId: string | null;
+  readonly ownerPrincipalId: string;
+  readonly storageKey: string;
+  readonly mimeType: AllowedImageMimeType;
+  readonly sizeBytes: number;
+  readonly sha256Hex: string;
+  readonly widthPx: number | null;
+  readonly heightPx: number | null;
+  readonly createdAtUtc: string;
+}
+
 export interface BackendCoreRepository {
   readonly baseCurrencyCodeByEntity: Map<string, { readonly code: string; readonly minorUnitScale: number }>;
   readonly periods: Map<string, StoredFiscalPeriod>;
@@ -108,6 +123,7 @@ export interface BackendCoreRepository {
   readonly reversalsByOriginalId: Map<string, string>;
   readonly idempotencyRecords: Map<string, StoredIdempotencyRecord>;
   readonly salesInvoices: Map<string, Record<string, unknown>>;
+  readonly mediaAssets: Map<string, StoredMediaAsset>;
   nextSequenceNumber(accountingEntityId: string, seriesCode: string, siteCode: string | null): number;
 }
 
@@ -163,6 +179,39 @@ export interface MizanPersistencePort {
     readonly nowUtcIso: string;
     readonly meta: ResponseMeta;
   }): Promise<CommandExecutionResult>;
+
+  upsertProfileAvatar?(params: {
+    readonly principal: AuthenticatedPrincipalContext;
+    readonly assetId: string;
+    readonly storageKey: string;
+    readonly mimeType: AllowedImageMimeType;
+    readonly sizeBytes: number;
+    readonly sha256Hex: string;
+    readonly widthPx: number | null;
+    readonly heightPx: number | null;
+    readonly nowUtcIso: string;
+  }): Promise<StoredMediaAsset>;
+
+  upsertEntityLogo?(params: {
+    readonly ctx: TrustedRequestContext;
+    readonly assetId: string;
+    readonly scopeType: "entity_logo" | "legal_entity_logo" | "site_logo";
+    readonly siteId: string | null;
+    readonly storageKey: string;
+    readonly mimeType: AllowedImageMimeType;
+    readonly sizeBytes: number;
+    readonly sha256Hex: string;
+    readonly widthPx: number | null;
+    readonly heightPx: number | null;
+    readonly nowUtcIso: string;
+    readonly requestId: string;
+  }): Promise<StoredMediaAsset>;
+
+  getPrivateMediaAsset?(params: {
+    readonly accountingEntityId: string;
+    readonly principalId: string;
+    readonly assetId: string;
+  }): Promise<StoredMediaAsset | null>;
 }
 
 export function formatDocumentNumber(seriesCode: string, siteCode: string | null, seq: number | bigint): string {
@@ -181,6 +230,7 @@ export function createInMemoryCoreRepository(): BackendCoreRepository {
     reversalsByOriginalId: new Map(),
     idempotencyRecords: new Map(),
     salesInvoices: new Map(),
+    mediaAssets: new Map(),
     nextSequenceNumber(accountingEntityId: string, seriesCode: string, siteCode: string | null): number {
       const k = `${accountingEntityId}|${siteCode ?? "GLOBAL"}|${seriesCode}`;
       const next = (counters.get(k) ?? 0) + 1;
@@ -669,6 +719,51 @@ export function createInMemoryPersistencePort(repo: BackendCoreRepository): Miza
       });
 
       return { statusCode: 201, body: responseBody };
+    },
+
+    async upsertProfileAvatar(params) {
+      const stored: StoredMediaAsset = {
+        id: params.assetId,
+        scopeType: "user_avatar",
+        accountingEntityId: null,
+        ownerPrincipalId: params.principal.principalId,
+        storageKey: params.storageKey,
+        mimeType: params.mimeType,
+        sizeBytes: params.sizeBytes,
+        sha256Hex: params.sha256Hex,
+        widthPx: params.widthPx,
+        heightPx: params.heightPx,
+        createdAtUtc: params.nowUtcIso,
+      };
+      repo.mediaAssets.set(stored.id, stored);
+      return stored;
+    },
+
+    async upsertEntityLogo(params) {
+      const stored: StoredMediaAsset = {
+        id: params.assetId,
+        scopeType: params.scopeType,
+        accountingEntityId: params.ctx.entity.accounting_entity_id,
+        ownerPrincipalId: params.ctx.actor.user_id,
+        storageKey: params.storageKey,
+        mimeType: params.mimeType,
+        sizeBytes: params.sizeBytes,
+        sha256Hex: params.sha256Hex,
+        widthPx: params.widthPx,
+        heightPx: params.heightPx,
+        createdAtUtc: params.nowUtcIso,
+      };
+      repo.mediaAssets.set(stored.id, stored);
+      return stored;
+    },
+
+    async getPrivateMediaAsset({ accountingEntityId, principalId, assetId }) {
+      const asset = repo.mediaAssets.get(assetId);
+      if (!asset) return null;
+      if (asset.scopeType === "user_avatar") {
+        return asset.ownerPrincipalId === principalId ? asset : null;
+      }
+      return asset.accountingEntityId === accountingEntityId ? asset : null;
     },
   };
 }

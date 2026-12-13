@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Book
+import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
@@ -108,6 +109,7 @@ import com.example.domain.monetization.QuotaActionType
 import com.example.domain.security.MizanRole
 import com.example.domain.security.RbacEngine
 import com.example.ui.components.CurrencyScaleInfo
+import com.example.ui.components.FinancialCalculatorDialog
 import com.example.ui.components.LocalMizanBaseCurrencyScale
 import com.example.ui.components.LocalMizanCurrencyScales
 import com.example.ui.components.MizanStatusBadge
@@ -239,6 +241,7 @@ fun MizanAppRoot(
     var showAiScannerSheet by remember { mutableStateOf(false) }
     var showAiAdvisorSheet by remember { mutableStateOf(false) }
     var showSyncStatusDialog by remember { mutableStateOf(false) }
+    var showCalculatorDialog by remember { mutableStateOf(false) }
     var preselectedExchangeTreasuryId by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
@@ -577,6 +580,16 @@ fun MizanAppRoot(
                                                     tint = syncTint
                                                 )
                                             }
+                                        }
+                                        IconButton(
+                                            onClick = { showCalculatorDialog = true },
+                                            modifier = Modifier.testTag("topbar_financial_calculator")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Calculate,
+                                                contentDescription = strings.pick("الآلة الحاسبة المالية", "Financial Calculator"),
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
                                         }
                                         IconButton(
                                             onClick = { navigateTopLevel(LearningGuideRoute) },
@@ -1306,6 +1319,15 @@ fun MizanAppRoot(
                             onClearSynced = syncOutboxViewModel::clearSyncedHistory,
                             onOpenCloudSettings = { navigateTopLevel(SecurityBackupRoute) },
                             onDismiss = { showSyncStatusDialog = false }
+                        )
+                    }
+
+                    // Global Exact Financial Calculator Dialog (OD-2026-12-13-04)
+                    if (showCalculatorDialog) {
+                        FinancialCalculatorDialog(
+                            strings = strings,
+                            targetScale = state.baseCurrency?.minorUnitScale ?: 2,
+                            onDismiss = { showCalculatorDialog = false }
                         )
                     }
 

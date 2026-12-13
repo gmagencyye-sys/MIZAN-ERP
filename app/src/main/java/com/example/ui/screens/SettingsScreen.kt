@@ -61,6 +61,7 @@ import com.example.domain.model.NormalBalance
 import com.example.ui.components.MizanDropdownField
 import com.example.ui.components.MizanSectionHeader
 import com.example.ui.components.MizanStatusBadge
+import com.example.ui.components.ProfileAndLogoCard
 import com.example.ui.i18n.MizanStrings
 import com.example.ui.theme.LocalMizanSemanticColors
 import com.example.ui.theme.MizanMonoNumericStyle
@@ -194,6 +195,11 @@ fun SettingsScreen(
                                 }
                             }
                         }
+                    }
+
+                    // User Profile Avatar & Active Company Logo (OD-2026-12-13-04)
+                    item {
+                        ProfileAndLogoCard(state = state, strings = strings)
                     }
 
                     // Adaptive Business Size & Module Profile Selector

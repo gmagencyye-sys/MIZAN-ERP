@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Share
@@ -51,7 +55,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.repository.MediaIdentityRepository
 import com.example.domain.security.MizanPermission
 import com.example.domain.security.RbacEngine
 import com.example.ui.components.MizanStatusBadge
@@ -60,6 +66,7 @@ import com.example.ui.theme.LocalMizanSemanticColors
 import com.example.ui.theme.MizanMonoNumericStyle
 import com.example.ui.viewmodel.DocumentAttachmentsViewModel
 import com.example.ui.viewmodel.MizanUiState
+import java.io.File
 
 @Composable
 fun DocumentAttachmentsSheet(
@@ -87,12 +94,16 @@ fun DocumentAttachmentsSheet(
         RbacEngine.hasPermission(state.activeUser, MizanPermission.LEDGER_POST)
     }
     var caption by remember { mutableStateOf("") }
+    var cameraNotice by remember { mutableStateOf<String?>(null) }
+    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
 
     // Zero-permission Android Photo Picker (Google Play Policy compliant)
     val photoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
+            cameraNotice = null
             attachmentsViewModel.attachFromUri(
                 context = context,
                 companyId = state.activeCompanyId,
@@ -111,6 +122,7 @@ fun DocumentAttachmentsSheet(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
+            cameraNotice = null
             attachmentsViewModel.attachFromUri(
                 context = context,
                 companyId = state.activeCompanyId,
@@ -124,8 +136,53 @@ fun DocumentAttachmentsSheet(
         }
     }
 
+    // On-demand Camera Capture via confined FileProvider cache URI (OD-2026-12-13-04)
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingCameraUri
+        val file = pendingCameraFile
+        pendingCameraUri = null
+        pendingCameraFile = null
+        if (success && uri != null) {
+            cameraNotice = null
+            attachmentsViewModel.attachFromUri(
+                context = context,
+                companyId = state.activeCompanyId,
+                entityType = entityType,
+                entityId = entityId,
+                sourceUri = uri,
+                caption = caption,
+                actorUserId = state.activeActorId
+            )
+            caption = ""
+        }
+        runCatching { file?.delete() }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            runCatching {
+                val (file, uri) = MediaIdentityRepository.createTempCameraCaptureUri(context)
+                pendingCameraFile = file
+                pendingCameraUri = uri
+                takePictureLauncher.launch(uri)
+            }.onFailure {
+                cameraNotice = strings.pick("تعذّر تشغيل الكاميرا على هذا الجهاز.", "Could not launch camera on this device.")
+            }
+        } else {
+            cameraNotice = strings.pick(
+                "تم رفض إذن الكاميرا — يمكنك المتابعة بإرفاق صورة أو ملف من الجهاز.",
+                "Camera permission denied — you can still attach a photo or file from the device."
+            )
+        }
+    }
+
     LaunchedEffect(entityId) {
         attachmentsViewModel.clearFeedback()
+        cameraNotice = null
     }
 
     Dialog(
@@ -194,8 +251,35 @@ fun DocumentAttachmentsSheet(
                             modifier = Modifier.weight(1f).height(48.dp).testTag("btn_attach_photo")
                         ) {
                             Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(strings.pick("إرفاق صورة", "Pick Photo"), maxLines = 1)
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.pick("صورة", "Photo"), maxLines = 1)
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                cameraNotice = null
+                                val granted = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.CAMERA
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (granted) {
+                                    runCatching {
+                                        val (file, uri) = MediaIdentityRepository.createTempCameraCaptureUri(context)
+                                        pendingCameraFile = file
+                                        pendingCameraUri = uri
+                                        takePictureLauncher.launch(uri)
+                                    }.onFailure {
+                                        cameraNotice = strings.pick("تعذّر تشغيل الكاميرا.", "Unable to launch camera.")
+                                    }
+                                } else {
+                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                }
+                            },
+                            enabled = !uiState.isBusy,
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("btn_attach_camera")
+                        ) {
+                            Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.pick("كاميرا", "Camera"), maxLines = 1)
                         }
                         OutlinedButton(
                             onClick = {
@@ -205,10 +289,11 @@ fun DocumentAttachmentsSheet(
                             modifier = Modifier.weight(1f).height(48.dp).testTag("btn_attach_file")
                         ) {
                             Icon(Icons.Default.AttachFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(strings.pick("ملف / PDF", "File / PDF"), maxLines = 1)
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.pick("ملف", "File"), maxLines = 1)
                         }
                     }
+                    cameraNotice?.let { MizanStatusBadge(it, semantic.warningContainer, semantic.warning) }
                 }
 
                 HorizontalDivider()

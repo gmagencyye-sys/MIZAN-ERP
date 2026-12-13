@@ -23,13 +23,15 @@ import {
   SalesInvoiceOutputSchema,
 } from "../contracts/domain-schemas.js";
 import { MizanApiError } from "../contracts/error-catalog.js";
+import type { AllowedImageMimeType } from "../security/media-validator.js";
 import { projectSensitiveFields, type RoleCode } from "../security/permissions.js";
-import type { LiveMembershipRecord, MembershipStore } from "../security/trusted-context.js";
+import type { ActivePrincipalRecord, LiveMembershipRecord, MembershipStore } from "../security/trusted-context.js";
 import type { SqlExecutor, SqlQueryResult } from "./pg-migrator.js";
 import {
   formatDocumentNumber,
   type MizanPersistencePort,
   type StoredIdempotencyRecord,
+  type StoredMediaAsset,
 } from "./persistence-port.js";
 
 /**
@@ -114,11 +116,27 @@ export function createSingleExecutorPgRunner(executor: SqlExecutor): PgSessionRu
 export async function withTenantAppTransaction<T>(
   runner: PgSessionRunner,
   accountingEntityId: string,
-  fn: (tx: SqlExecutor) => Promise<T>
+  fn: (tx: SqlExecutor) => Promise<T>,
+  principalId?: string
 ): Promise<T> {
   return runner.withTransaction(async (tx) => {
     await tx.query("SET LOCAL ROLE mizan_app");
     await tx.query("SELECT set_config('app.accounting_entity_id', $1, true)", [accountingEntityId]);
+    if (principalId) {
+      await tx.query("SELECT set_config('app.principal_id', $1, true)", [principalId]);
+    }
+    return fn(tx);
+  });
+}
+
+export async function withPrincipalAppTransaction<T>(
+  runner: PgSessionRunner,
+  principalId: string,
+  fn: (tx: SqlExecutor) => Promise<T>
+): Promise<T> {
+  return runner.withTransaction(async (tx) => {
+    await tx.query("SET LOCAL ROLE mizan_app");
+    await tx.query("SELECT set_config('app.principal_id', $1, true)", [principalId]);
     return fn(tx);
   });
 }
@@ -262,6 +280,32 @@ export function createPgMembershipStore(runner: PgSessionRunner): MembershipStor
             site_name: resolvedSiteName,
             entity_timezone: row.ae_timezone || "UTC",
           },
+        };
+      });
+    },
+
+    async resolveActivePrincipal(firebaseUid: string): Promise<ActivePrincipalRecord | null> {
+      return runner.withTransaction(async (tx) => {
+        await tx.query("SET LOCAL ROLE mizan_app");
+        const res = await tx.query<{
+          id: string;
+          username: string;
+          display_name: string;
+          status: string;
+        }>(
+          `SELECT id, username, display_name, status
+           FROM public.principals
+           WHERE firebase_uid = $1
+           LIMIT 1`,
+          [firebaseUid]
+        );
+        const row = res.rows[0];
+        if (!row) return null;
+        return {
+          principalId: row.id,
+          username: row.username,
+          displayName: row.display_name,
+          isActive: row.status === "active",
         };
       });
     },
@@ -1179,6 +1223,207 @@ export function createPgPersistencePort(runner: PgSessionRunner): MizanPersisten
       } catch (err) {
         mapPgErrorToMizanApiError(err);
       }
+    },
+
+    async upsertProfileAvatar(params): Promise<StoredMediaAsset> {
+      try {
+        return await withPrincipalAppTransaction(runner, params.principal.principalId, async (tx) => {
+          await tx.query(
+            `UPDATE public.media_assets
+             SET is_active = false, updated_by_user_id = $2, updated_by_name = $3, updated_at_utc = $4
+             WHERE scope_type = 'user_avatar' AND owner_principal_id = $1 AND is_active = true`,
+            [params.principal.principalId, params.principal.principalId, params.principal.displayName, params.nowUtcIso]
+          );
+
+          await tx.query(
+            `INSERT INTO public.media_assets (
+               id, scope_type, accounting_entity_id, owner_principal_id, storage_key,
+               mime_type, size_bytes, sha256_hex, width_px, height_px, is_active,
+               created_by_user_id, created_by_name, created_by_role, created_at_utc,
+               updated_by_user_id, updated_by_name, updated_at_utc
+             ) VALUES ($1,'user_avatar',NULL,$2,$3,$4,$5,$6,$7,$8,true,$2,$9,'self',$10,$2,$9,$10)`,
+            [
+              params.assetId,
+              params.principal.principalId,
+              params.storageKey,
+              params.mimeType,
+              params.sizeBytes,
+              params.sha256Hex,
+              params.widthPx,
+              params.heightPx,
+              params.principal.displayName,
+              params.nowUtcIso,
+            ]
+          );
+
+          await tx.query(
+            `UPDATE public.principals
+             SET avatar_asset_id = $2, updated_at_utc = $3
+             WHERE id = $1`,
+            [params.principal.principalId, params.assetId, params.nowUtcIso]
+          );
+
+          return {
+            id: params.assetId,
+            scopeType: "user_avatar",
+            accountingEntityId: null,
+            ownerPrincipalId: params.principal.principalId,
+            storageKey: params.storageKey,
+            mimeType: params.mimeType,
+            sizeBytes: params.sizeBytes,
+            sha256Hex: params.sha256Hex,
+            widthPx: params.widthPx,
+            heightPx: params.heightPx,
+            createdAtUtc: params.nowUtcIso,
+          };
+        });
+      } catch (err) {
+        mapPgErrorToMizanApiError(err);
+      }
+    },
+
+    async upsertEntityLogo(params): Promise<StoredMediaAsset> {
+      const aeId = params.ctx.entity.accounting_entity_id;
+      try {
+        return await withTenantAppTransaction(
+          runner,
+          aeId,
+          async (tx) => {
+            await tx.query(
+              `UPDATE public.media_assets
+               SET is_active = false, updated_by_user_id = $3, updated_by_name = $4, updated_at_utc = $5
+               WHERE accounting_entity_id = $1 AND scope_type = $2 AND is_active = true`,
+              [aeId, params.scopeType, params.ctx.actor.user_id, params.ctx.actor.display_name, params.nowUtcIso]
+            );
+
+            await tx.query(
+              `INSERT INTO public.media_assets (
+                 id, scope_type, accounting_entity_id, owner_principal_id, storage_key,
+                 mime_type, size_bytes, sha256_hex, width_px, height_px, is_active,
+                 created_by_user_id, created_by_name, created_by_role, created_at_utc,
+                 updated_by_user_id, updated_by_name, updated_at_utc
+               ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,true,$4,$11,$12,$13,$4,$11,$13)`,
+              [
+                params.assetId,
+                params.scopeType,
+                aeId,
+                params.ctx.actor.user_id,
+                params.storageKey,
+                params.mimeType,
+                params.sizeBytes,
+                params.sha256Hex,
+                params.widthPx,
+                params.heightPx,
+                params.ctx.actor.display_name,
+                params.ctx.actor.role_code,
+                params.nowUtcIso,
+              ]
+            );
+
+            if (params.scopeType === "entity_logo") {
+              await tx.query(
+                `UPDATE public.accounting_entities
+                 SET logo_asset_id = $2, updated_at_utc = $3
+                 WHERE id = $1`,
+                [aeId, params.assetId, params.nowUtcIso]
+              );
+            } else if (params.scopeType === "legal_entity_logo" && params.ctx.entity.legal_entity_id) {
+              await tx.query(
+                `UPDATE public.legal_entities
+                 SET logo_asset_id = $2, updated_at_utc = $3
+                 WHERE id = $1`,
+                [params.ctx.entity.legal_entity_id, params.assetId, params.nowUtcIso]
+              );
+            } else if (params.scopeType === "site_logo" && params.siteId) {
+              await tx.query(
+                `UPDATE public.sites
+                 SET logo_asset_id = $3, updated_at_utc = $4
+                 WHERE accounting_entity_id = $1 AND id = $2`,
+                [aeId, params.siteId, params.assetId, params.nowUtcIso]
+              );
+            }
+
+            await appendAuditInTx(tx, {
+              aeId,
+              siteId: params.siteId,
+              actorUserId: params.ctx.actor.user_id,
+              actorName: params.ctx.actor.display_name,
+              actorRole: params.ctx.actor.role_code,
+              action: "entity.logo.write",
+              entityTable: "media_assets",
+              entityId: params.assetId,
+              documentNumber: `MEDIA-${params.assetId.slice(0, 8).toUpperCase()}`,
+              summary: `Updated ${params.scopeType} (${params.mimeType}, ${params.sizeBytes} bytes)`,
+              requestId: params.requestId,
+            });
+
+            return {
+              id: params.assetId,
+              scopeType: params.scopeType,
+              accountingEntityId: aeId,
+              ownerPrincipalId: params.ctx.actor.user_id,
+              storageKey: params.storageKey,
+              mimeType: params.mimeType,
+              sizeBytes: params.sizeBytes,
+              sha256Hex: params.sha256Hex,
+              widthPx: params.widthPx,
+              heightPx: params.heightPx,
+              createdAtUtc: params.nowUtcIso,
+            };
+          },
+          params.ctx.actor.user_id
+        );
+      } catch (err) {
+        mapPgErrorToMizanApiError(err);
+      }
+    },
+
+    async getPrivateMediaAsset({ accountingEntityId, principalId, assetId }): Promise<StoredMediaAsset | null> {
+      return withTenantAppTransaction(
+        runner,
+        accountingEntityId,
+        async (tx) => {
+          const res = await tx.query<{
+            id: string;
+            scope_type: "user_avatar" | "entity_logo" | "legal_entity_logo" | "site_logo";
+            accounting_entity_id: string | null;
+            owner_principal_id: string;
+            storage_key: string;
+            mime_type: AllowedImageMimeType;
+            size_bytes: string;
+            sha256_hex: string;
+            width_px: number | null;
+            height_px: number | null;
+            created_at_utc: unknown;
+          }>(
+            `SELECT id, scope_type, accounting_entity_id, owner_principal_id, storage_key,
+                    mime_type, size_bytes::text, sha256_hex, width_px, height_px, created_at_utc
+             FROM public.media_assets
+             WHERE id = $1
+             LIMIT 1`,
+            [assetId]
+          );
+          const row = res.rows[0];
+          if (!row) return null;
+          return {
+            id: row.id,
+            scopeType: row.scope_type,
+            accountingEntityId: row.accounting_entity_id,
+            ownerPrincipalId: row.owner_principal_id,
+            storageKey: row.storage_key,
+            mimeType: row.mime_type,
+            sizeBytes: Number(row.size_bytes),
+            sha256Hex: row.sha256_hex,
+            widthPx: row.width_px,
+            heightPx: row.height_px,
+            createdAtUtc:
+              row.created_at_utc instanceof Date
+                ? row.created_at_utc.toISOString()
+                : String(row.created_at_utc),
+          };
+        },
+        principalId
+      );
     },
   };
 }
