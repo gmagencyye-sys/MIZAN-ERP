@@ -1,187 +1,175 @@
 # MIZAN ERP — مصفوفة الجرد الموحّد والتقاطع وحفظ الميزات (`Master Crosswalk & Feature Preservation Matrix`)
 
-- **تاريخ الإصدار:** `2026-12-12`
-- **المرجعية العليا:** `docs/v2_migration/ADR_023_DUAL_NATIVE_UNIFIED_ARCHITECTURE.md` + `docs/v2_migration/OWNER_CONFLICT_DECISION_TABLE.md` (`CON-01..CON-15`)
-- **القاعدة الحاكمة (`CON-03: ALL`):** حفظ جميع الميزات الموجودة في تطبيق Android (`63` جدول `Room v8`) وكافة الوحدات الـ `60` في مواصفة Codex (`v1.0.1`) دون دفن أي وحدة، مع توزيع مرحلي منضبط (`V1.0 → V1.1 → V1.2 → V2.0`) وصدق تحقّقي صارم.
+- **تاريخ التحديث:** `2026-12-13` (موحّدة ضمن دفعة `Master Documentation Unification`)
+- **المرجعية العليا:** [`ADR_023_DUAL_NATIVE_UNIFIED_ARCHITECTURE.md`](./ADR_023_DUAL_NATIVE_UNIFIED_ARCHITECTURE.md) + [`OWNER_CONFLICT_DECISION_TABLE.md`](./OWNER_CONFLICT_DECISION_TABLE.md) (`CON-01..CON-15`) + [`MIZAN_MASTER_SPEC_V2_0_UNIFIED.md`](../unified_spec/MIZAN_MASTER_SPEC_V2_0_UNIFIED.md)
+- **سجلات الحوكمة والأدلة المرتبطة:** [`MIZAN_REFERENCE_AUTHORITY_REGISTER.md`](../governance/MIZAN_REFERENCE_AUTHORITY_REGISTER.md) | [`MIZAN_REFERENCE_CONFLICT_REGISTER.md`](../governance/MIZAN_REFERENCE_CONFLICT_REGISTER.md) | [`PROJECT_MASTER_STATUS.md`](../PROJECT_MASTER_STATUS.md)
+- **القاعدة الحاكمة (`CON-03: ALL`):** حفظ جميع الميزات الموجودة في تطبيق Android (`63` جدول `Room v8`) وكافة الوحدات الـ `60` في مواصفة Codex (`v1.0.1`) وقدرات `Batch 5`، إلى جانب حفظ متطلبات الإثراء المستلهمة من الدراسات المرجعية (`2.745` و`دفترة 2.4.5`) دون نسخ كود أو واجهات، مع توزيع مرحلي منضبط (`V1.0 → V1.1 → V1.2 → V2.0`) وتصنيف دليلي صارم.
 
 ---
 
-## 1. ملخص الجرد المقاس بالأدلة الفعلية
+## 1. ملخص الجرد المقاس مباشرة من الملفات الفعلية على القرص (`/app/applet`)
 
-| الأصل التقني | العدد المقاس | مصدر القياس الفعلي | تصنيف الدليل الدقيق |
+> **تصحيح دليلي مشدّد:** أُعيد استخراج كافة الأرقام أدناه مباشرة من الملفات الفعلية في `/app/applet`؛ ولا يُعامل وجود ملف SQL أو اختبار أو XML محفوظ على القرص دليلاً على إعادة التشغيل في هذه الجولة أو على التطبيق الحي في Cloud SQL أو GitHub CI.
+
+| الأصل التقني | العدد المقاس فعلياً | مسار الدليل المباشر على القرص | التصنيف المشدّد للدليل |
 |---|---:|---|---|
-| كيانات Android `Room v8` (`@Entity`) | **63** جدولاً | فحص مباشر لملفات `app/src/main/**/entity/*.kt` + `8.json` (`13` SQLite triggers، `0` Physical `@ForeignKey`) | `CODE PRESENT` + `BUILD VERIFIED` + `TEST VERIFIED` (**`93/93 PASS`** عبر `13` حزمة JUnit XML موثّقة آلياً في `BATCH1_BUILD_AND_TEST_EVIDENCE.md` على `codebaseTreeSha256 = e56c99b4...`؛ `Room v8` ثابت بنسبة `100%`) |
-| ترحيلات PostgreSQL الخام (`migrations/0001..0039`) | **39** ملف SQL ← **41** جدولاً | فحص نصي خام للأرشيف المرفق (`mizan-accounting-pwa @ 226c7c1a`) | `CODE PRESENT` (فحص خام: `0 Float`، `3` أدوار، `51` `ENABLE RLS`، `73` `FORCE RLS`، `86` `SECURITY DEFINER`، `75` Trigger) — **التشغيل الفعلي `NOT VERIFIED`** |
-| مخطط Drizzle (`src/db/schema.ts`) | **41** `pgTable` | فحص نصي خام للأرشيف (`41/41` مطابقة مع `0001..0039`، `0 Float`) | `CODE PRESENT` — التشغيل `NOT VERIFIED` |
-| مسارات الخادم الخلفي (`src/worker/app.ts`) | **66** مسار REST | فحص نصي خام للأرشيف المرفق (Hono — مرجع يُكيّف إلى Node.js/TS) | `CODE PRESENT` — التشغيل `NOT VERIFIED` |
-| اختبارات PostgreSQL في الأرشيف (`tests/db/*.pg.test.ts`) | **15** ملفاً (~94 حالة) | فحص نصي خام للأرشيف المرفق | `CODE PRESENT` — التشغيل `NOT VERIFIED` |
-| وحدات مواصفة Codex الموحدة (`04-ERP-MODULES §21`) | **60** وحدة (`M01..M60`) | فحص نصي مباشر لـ `04-ERP-MODULES-AND-BUSINESS-LIFECYCLES.md` | `SPECIFIED` (منها 33 ضمن `V1.0` الأساسي + 27 موزعة على `V1.1 / V1.2 / V2.0`) |
+| كيانات Android `Room v8` (`@Entity`) | **`63`** جدولاً (`version=8`, `identityHash=a1d6dc6388c58bf16c170de1c4e3c6c3`) | `app/schemas/com.example.data.local.MizanDatabase/8.json` | `STATIC FILE INSPECTED` (`UNCHANGED`) |
+| مشغلات SQLite في Android | **`15`** مشغلاً فريداً (`CREATE TRIGGER`) *(تصحيح لرقم `13` في تقارير سابقة)* | `app/src/main/java/com/example/data/local/MizanDatabase.kt` | `CODE PRESENT / STATIC SOURCE INSPECTION` |
+| تقارير `JUnit XML` لـ Android | **`16`** ملف XML بإجمالي **`106`** اختباراً (`0` فشل/`0` خطأ/`0` تخطي، طابع `2026-12-13T18:10..18:11Z`) | `app/build/test-results/testDebugUnitTest/TEST-*.xml` | `PRIOR LOCAL ARTIFACT ON DISK (NOT RE-RUN IN THIS ROUND)`؛ `GITHUB CI / DEVICE = NOT VERIFIED` |
+| ترحيلات SQL النشطة في `backend-core` | **`7`** ملفات (`0001..0007`) ← **`32`** جدولاً منها **`24`** بـ `ENABLE + FORCE RLS` و**`0`** `FLOAT/REAL/DOUBLE` | `backend-core/src/db/migrations/0001..0007*.sql` | `CODE PRESENT / STATIC SQL FILE` (**`LIVE DB = NOT VERIFIED`**) |
+| مسارات عقد `OpenAPI 3.1.0` في `backend-core` | **`15`** مساراً / **`15`** عملية | `backend-core/openapi/mizan-v2.openapi.json` | `STATIC FILE INSPECTED` |
+| مصفوفة الصلاحيات في `backend-core` | **`184`** معرّفة ← **`173`** مصدّرة (`slice(0, 173)`) + **`3`** وسائط = **`176`** معترف بها (**`11` مسقطة!**) | `backend-core/src/security/permissions.ts` | **`CODE PRESENT / STATIC AUDIT DEFECT FOUND`** (`CONF-06 OPEN`) |
+| اختبارات `backend-core` على القرص | **`6`** ملفات `test/` (`27` اختبار `test()`) + **`1`** ملف `test-pg/` (`7` اختبارات `test()`) = **`34`** تعريف اختبار عبر **`7`** ملفات | `backend-core/test/*.test.ts` + `backend-core/test-pg/*.test.ts` | `CODE PRESENT (NOT EXECUTED IN THIS ROUND)`؛ نتائج `BATCH5` مصنفة `EXECUTOR REPORT` |
+| المتجهات المحاسبية الذهبية | **`22`** متجهاً محاسبياً (`targetArchitecture = ADR-023`) | `docs/v2_migration/GOLDEN_ACCOUNTING_VECTORS_22.json` | `STATIC FILE INSPECTED` (`UNCHANGED`) |
+| أرشيف Codex المرجعي المقروء فقط (`mizan-accounting-pwa @ 226c7c1a`) | `39` SQL (`41` جدولاً) + `66` مساراً + `15` حزمة اختبار + `60` وحدة | `public/assets/aistudio/MIZAN_Codex_Sourcebook_Full_fef3356b.md` | `SOURCEBOOK / ARCHIVE (READ-ONLY — CON-15 SEPARATE REPO)` |
 
 ---
 
-## 2. الجرد الكامل لكيانات Android `Room v8` الـ 63 ومطابقتها مع PostgreSQL والإصدارات
+## 2. الجرد الكامل لكيانات Android `Room v8` الـ `63` ومطابقتها مع PostgreSQL والإصدارات
 
-> **ملاحظة هيكلية:** كافة الـ 63 جدولاً التالية موجودة فعلياً في `app/src/main/java/com/example/data/local/entity/` (`Room v8`, `identityHash = a1d6dc6388c58bf16c170de1c4e3c6c3`). لا تحتوي على `@ForeignKey` فيزيائي في SQLite (التكامل منطقي + 13 Trigger في `MizanDatabase.kt`).
+> **ملاحظة هيكلية:** كافة الـ `63` جدولاً التالية موجودة فعلياً في `app/src/main/java/com/example/data/local/entity/` (`Room v8`, `identityHash = a1d6dc6388c58bf16c170de1c4e3c6c3`, `15` مشغل SQLite في `MizanDatabase.kt`، `0` Physical `@ForeignKey`).
 
-| # | ملف المصدر في Android | جدول `Room v8` | المقابل المعياري في PostgreSQL (`CON-08`) | موجود في `0001..0039`؟ | المرحلة المجدولة (`CON-03`) |
+| # | ملف المصدر في Android | جدول `Room v8` | المقابل المعياري في PostgreSQL (`CON-08`) | حالته في `backend-core` (`0001..0007.sql`) | المرحلة المجدولة (`CON-03`) |
 |---:|---|---|---|---|---|
-| 1 | `CoreLedgerEntities.kt` | `companies` | `workspaces` + `accounting_entities` + `legal_entities` (`CON-01`) | نعم (`companies` + `workspaces` + `accounting_entities`) | `V1.0` |
-| 2 | `CoreLedgerEntities.kt` | `currencies` | `currencies` | نعم (`0001`, `0015`, `0016`, `0024`) | `V1.0` |
-| 3 | `CoreLedgerEntities.kt` | `exchange_rates` | `exchange_rates` (`Append-Only`) | نعم (`0006`, `0013`, `0027`) | `V1.0` |
-| 4 | `CoreLedgerEntities.kt` | `fiscal_periods` | `fiscal_periods` (`EXCLUDE USING gist`) | نعم (`0001`, `0005`, `0023`) | `V1.0` |
-| 5 | `CoreLedgerEntities.kt` | `ledger_accounts` | `ledger_accounts` | نعم (`0002`, `0017`, `0021`) | `V1.0` |
-| 6 | `CoreLedgerEntities.kt` | `entry_counters` | `accounting_entity_entry_counters` | نعم (`0001`, `0022`) | `V1.0` |
-| 7 | `CoreLedgerEntities.kt` | `journal_entries` | `journal_entries` (`Append-Only`) | نعم (`0002`, `0017`, `0025`, `0026`) | `V1.0` |
-| 8 | `CoreLedgerEntities.kt` | `postings` | `postings` (`Append-Only`) | نعم (`0002`, `0017`, `0025`) | `V1.0` |
-| 9 | `CoreLedgerEntities.kt` | `audit_logs` | `audit_logs` (`/audit-events`) | نعم (`0001`, `0007`) | `V1.0` |
-| 10 | `CoreLedgerEntities.kt` | `journal_drafts` | `journal_drafts` | نعم (`0006`, `0017`, `0026`) | `V1.0` |
-| 11 | `CoreLedgerEntities.kt` | `journal_draft_lines` | `journal_draft_lines` | نعم (`0006`, `0017`) | `V1.0` |
-| 12 | `CoreLedgerEntities.kt` | `posting_maps` | `posting_maps` (مخطط `V1.0` قابل للتهيئة `CON-13`) | لا (يُضاف في ترحيلات `V1.0`) | `V1.0` |
-| 13 | `CoreLedgerEntities.kt` | `period_close_logs` | `period_close_logs` / `audit_logs` | جزئياً (ضمن `fiscal_periods` + `audit_logs`) | `V1.0` |
-| 14 | `CoreLedgerEntities.kt` | `fx_revaluation_runs` | `fx_revaluation_runs` | لا (يُضاف في ترحيلات `V1.0`) | `V1.0` |
-| 15 | `CommercialEntities.kt` | `tax_rates` | `tax_rates` (تهيئة اختيارية `CON-13`) | نعم (`0006`, `0034`) | `V1.0` |
-| 16 | `CommercialEntities.kt` | `parties` | `parties` + `workspace_party_identities` + `accounting_entity_party_links` | نعم (`0006`, `0031`, `0032`) | `V1.0` |
-| 17 | `CommercialEntities.kt` | `warehouses` | `warehouses` (4 حالات + حراس الدفعة 1 — `CON-05`) | نعم (`0006`, `0031`, `0032`) | `V1.0` |
-| 18 | `CommercialEntities.kt` | `inventory_items` | `inventory_items` | نعم (`0006`, `0031`, `0032`) | `V1.0` |
-| 19 | `CommercialEntities.kt` | `warehouse_stock` | `warehouse_stock` + `inventory_projection_applications` | نعم (`0006`, `0033`, `0035`, `0039`) | `V1.0` |
-| 20 | `CommercialEntities.kt` | `fifo_layers` | `inventory_fifo_layers` (`CON-08`) | نعم (`0006`, `0033`, `0039`) | `V1.0` |
-| 21 | `CommercialEntities.kt` | `stock_movements` | `stock_movements` | نعم (`0006`, `0033`, `0039`) | `V1.0` |
-| 22 | `CommercialEntities.kt` | `invoices` | `sales_invoices` + `supplier_invoices` (`CON-08`) | نعم (جدول `invoices` موحد في `0006/0034` ويُفصل وفق `CON-08`) | `V1.0` |
-| 23 | `CommercialEntities.kt` | `invoice_lines` | `sales_invoice_lines` + `supplier_invoice_lines` (`CON-08`) | نعم (`invoice_lines` في `0006/0034`) | `V1.0` |
-| 24 | `CommercialEntities.kt` | `treasury_accounts` | `treasury_accounts` (`cash_accounts` / `bank_accounts`) | نعم (`0006`, `0036`, `0037`) | `V1.0` |
-| 25 | `CommercialEntities.kt` | `vouchers` | `cash_receipts` + `payments` (`CON-08`) | نعم (`vouchers` في `0006/0036/0037`) | `V1.0` |
-| 26 | `CommercialEntities.kt` | `bank_reconciliations` | `bank_reconciliations` + `reconciliation_matches` | نعم (`0006`, `0011`, `0036`) | `V1.0` |
-| 27 | `CommercialEntities.kt` | `fixed_assets` | `fixed_assets` | نعم (`0006`, `0010`, `0038`) | `V1.0` |
-| 28 | `CommercialEntities.kt` | `depreciation_runs` | `depreciation_runs` | نعم (`0006`, `0038`) | `V1.0` |
-| 29 | `CommercialGrowthEntities.kt` | `local_accounts` | `principals` (Firebase Auth UID) + ملف محلي لوضع `Standalone` | نعم (`app_user_profiles` / `auth_users` في `0006/0008`) | `V1.0` |
-| 30 | `CommercialGrowthEntities.kt` | `branches` | `sites` (`CON-01`, `M47`) | لا (يُضاف في `V1.1` ككيان `sites`) | `V1.1` |
-| 31 | `CommercialGrowthEntities.kt` | `recurring_invoice_templates` | `recurring_templates` | لا | `V1.1` |
-| 32 | `CommercialGrowthEntities.kt` | `installment_plans` | `installment_plans` | لا | `V1.1` |
-| 33 | `CommercialGrowthEntities.kt` | `installment_items` | `installment_schedules` | لا | `V1.1` |
-| 34 | `CommercialGrowthEntities.kt` | `workspace_invites` | `workspace_invitations` | نعم (`company_invitations` في `0006`) | `V1.0` |
-| 35 | `CommercialV6Entities.kt` | `document_counters` | `document_sequences` (`M50`) | جزئياً (عدادات القيود فقط في `0022`) | `V1.0` |
-| 36 | `CommercialV6Entities.kt` | `payment_allocations` | `invoice_payment_allocations` | نعم (`0012`, `0036`, `0037`) | `V1.0` |
-| 37 | `CommercialV6Entities.kt` | `voucher_lines` | `cash_receipt_lines` + `payment_lines` | لا (أحادي السطر في `0006`) | `V1.0` |
-| 38 | `CommercialV6Entities.kt` | `item_barcodes` | `item_barcodes` | لا | `V1.1` |
-| 39 | `CommercialV6Entities.kt` | `item_price_tiers` | `item_price_tiers` | لا | `V1.1` |
-| 40 | `CommercialV6Entities.kt` | `stock_count_sessions` | `stock_counts` (`M21`) | لا | `V1.0` |
-| 41 | `CommercialV6Entities.kt` | `stock_count_lines` | `stock_count_lines` (`M21`) | لا | `V1.0` |
-| 42 | `EnterpriseEntities.kt` | `cash_sessions` | `pos_sessions` / `cash_sessions` (`M24`, `M25`) | لا | `V1.1` |
-| 43 | `EnterpriseEntities.kt` | `trade_orders` | `quotations`, `sales_orders`, `purchase_orders` (`M08/09/14`) | لا | `V1.1` |
-| 44 | `EnterpriseEntities.kt` | `trade_order_lines` | سطور العروض وأوامر البيع/الشراء | لا | `V1.1` |
-| 45 | `EnterpriseEntities.kt` | `credit_debit_notes` | `sales_returns` + `purchase_returns` (`M12/M17`) | لا | `V1.0` |
-| 46 | `EnterpriseEntities.kt` | `units_of_measure` | `units_of_measure` + `uom_conversions` (`M22`) | لا | `V1.0` |
-| 47 | `EnterpriseEntities.kt` | `employees` | `employees` (`M36`, `M37`) | لا | `V1.2` |
-| 48 | `EnterpriseEntities.kt` | `payroll_runs` | `payroll_runs` (`M38`) | لا | `V1.2` |
-| 49 | `EnterpriseEntities.kt` | `payroll_lines` | `payroll_lines` (`M38`) | لا | `V1.2` |
-| 50 | `EnterpriseEntities.kt` | `expense_claims` | `expense_claims` (`M34`) | لا | `V1.2` |
-| 51 | `EnterpriseEntities.kt` | `local_users` | `workspace_memberships` + `accounting_entity_memberships` | نعم (`0014`, `0028`, `0029`, `0030`) | `V1.0` |
-| 52 | `EnterpriseEntities.kt` | `approval_requests` | `approval_instances` (`M45`) | لا | `V1.2` |
-| 53 | `EnterpriseEntities.kt` | `backup_records` | `backup_jobs` (`M56`) | مسارات API موجودة في `app.ts` بلا جدول دائم | `V1.0` |
-| 54 | `PrintingAndAttachmentsV7Entities.kt` | `printer_profiles` | إعدادات طباعة العميل `A4/80mm` (`M59/M60`) | لا (مخصص للعميل + تفضيلات) | `V1.1` |
-| 55 | `PrintingAndAttachmentsV7Entities.kt` | `document_attachments` | `attachments` (`M49` عبر `StorageAdapter` — `CON-06`) | نعم (`0006`) | `V1.1` |
-| 56 | `RentalAndMonetizationEntities.kt` | `rental_assets` | `rental_assets` (`M44`) | لا | `V1.2` |
-| 57 | `RentalAndMonetizationEntities.kt` | `rental_contracts` | `rental_contracts` (`M44` — التأجير والتمليك) | لا | `V1.2` |
-| 58 | `RentalAndMonetizationEntities.kt` | `rental_installments` | `rental_installments` (`M44`) | لا | `V1.2` |
-| 59 | `RentalAndMonetizationEntities.kt` | `rental_maintenance_logs` | `rental_maintenance_logs` (`M44`) | لا | `V1.2` |
-| 60 | `RentalAndMonetizationEntities.kt` | `quota_usage_counters` | `quota_usage_counters` (محفوظة بموجب `CON-12`) | لا | `V1.1` |
-| 61 | `RentalAndMonetizationEntities.kt` | `local_license_state` | `license_grants` (محفوظة بموجب `CON-12` — محلي/سحابي) | لا | `V1.1` |
-| 62 | `RentalAndMonetizationEntities.kt` | `pending_feedback_queue` | `feedback_submissions` (بيانات غير مالية) | لا | `V1.1` |
-| 63 | `SyncOutboxV8Entity.kt` | `sync_outbox` | `sync_operations` / `/api/v1/sync/*` (`M57` — أندرويد `Cloud-Linked` فقط بعد إصلاح `requestHash` — `CON-11`) | لا | `V2.0` |
+| 1 | `CoreLedgerEntities.kt` | `companies` | `workspaces` + `accounting_entities` + `legal_entities` (`CON-01`) | موجود (`0001`) | `V1.0` |
+| 2 | `CoreLedgerEntities.kt` | `currencies` | `currencies` | موجود (`0002`) | `V1.0` |
+| 3 | `CoreLedgerEntities.kt` | `exchange_rates` | `exchange_rates` (`Append-Only` — `OD-2026-12-13-01`) | موجود (`0002`) | `V1.0` |
+| 4 | `CoreLedgerEntities.kt` | `fiscal_periods` | `fiscal_periods` (`EXCLUDE USING gist`) | موجود (`0002`) | `V1.0` |
+| 5 | `CoreLedgerEntities.kt` | `ledger_accounts` | `ledger_accounts` | موجود (`0002`) | `V1.0` |
+| 6 | `CoreLedgerEntities.kt` | `entry_counters` | `document_sequence_counters` | موجود (`0002`) | `V1.0` |
+| 7 | `CoreLedgerEntities.kt` | `journal_entries` | `journal_entries` (`Append-Only`) | موجود (`0002`) | `V1.0` |
+| 8 | `CoreLedgerEntities.kt` | `postings` | `postings` (`Append-Only`) | موجود (`0002`) | `V1.0` |
+| 9 | `CoreLedgerEntities.kt` | `audit_logs` | `audit_logs` (`/audit-events`) | موجود (`0002`) | `V1.0` |
+| 10 | `CoreLedgerEntities.kt` | `journal_drafts` | `journal_drafts` | مخطط لاحقاً في `V1.0` | `V1.0` |
+| 11 | `CoreLedgerEntities.kt` | `journal_draft_lines` | `journal_draft_lines` | مخطط لاحقاً في `V1.0` | `V1.0` |
+| 12 | `CoreLedgerEntities.kt` | `posting_maps` | `posting_maps` (قابل للتهيئة `CON-13`) | مخطط لاحقاً في `V1.0` | `V1.0` |
+| 13 | `CoreLedgerEntities.kt` | `period_close_logs` | `period_close_logs` / `audit_logs` | جزئياً عبر `audit_logs` | `V1.0` |
+| 14 | `CoreLedgerEntities.kt` | `fx_revaluation_runs` | `fx_revaluation_runs` | مخطط لاحقاً في `V1.0` | `V1.0` |
+| 15 | `CommercialEntities.kt` | `tax_rates` | `tax_rates` (تهيئة اختيارية `CON-13`) | مخطط لاحقاً في `V1.0` | `V1.0` |
+| 16 | `CommercialEntities.kt` | `parties` | `workspace_party_identities` + `accounting_entity_party_links` | موجود (`0003`) | `V1.0` |
+| 17 | `CommercialEntities.kt` | `warehouses` | `warehouses` (4 حالات + حراس `CON-05`) | موجود (`0003`) | `V1.0` |
+| 18 | `CommercialEntities.kt` | `inventory_items` | `items` | موجود (`0003`) | `V1.0` |
+| 19 | `CommercialEntities.kt` | `warehouse_stock` | `warehouse_stock` / `stock_movements` | جزئي (`stock_movements` في `0003`) | `V1.0` |
+| 20 | `CommercialEntities.kt` | `fifo_layers` | `inventory_fifo_layers` (`CON-08`) | مخطط لاحقاً في `V1.0` | `V1.0` |
+| 21 | `CommercialEntities.kt` | `stock_movements` | `stock_movements` | موجود (`0003`) | `V1.0` |
+| 22 | `CommercialEntities.kt` | `invoices` | `sales_invoices` + `supplier_invoices` (`CON-08`) | `sales_invoices` موجود (`0004`) | `V1.0` |
+| 23 | `CommercialEntities.kt` | `invoice_lines` | `sales_invoice_lines` + `supplier_invoice_lines` (`CON-08`) | `sales_invoice_lines` موجود (`0004`) | `V1.0` |
+| 24 | `CommercialEntities.kt` | `treasury_accounts` | `cash_accounts` / `bank_accounts` | مخطط لاحقاً في `V1.0` | `V1.0` |
+| 25 | `CommercialEntities.kt` | `vouchers` | `cash_receipts` + `payments` (`CON-08`) | `cash_receipts` موجود (`0004`) | `V1.0` |
+| 26 | `CommercialEntities.kt` | `bank_reconciliations` | `bank_reconciliations` + `reconciliation_matches` | مخطط لاحقاً في `V1.0` | `V1.0` |
+| 27 | `CommercialEntities.kt` | `fixed_assets` | `fixed_assets` | مخطط لاحقاً في `V1.0` | `V1.0` |
+| 28 | `CommercialEntities.kt` | `depreciation_runs` | `depreciation_runs` | مخطط لاحقاً في `V1.0` | `V1.0` |
+| 29 | `CommercialGrowthEntities.kt` | `local_accounts` | `principals` (Firebase Auth UID) + ملف محلي لوضع `Standalone` | موجود (`principals` في `0001`) | `V1.0` |
+| 30 | `CommercialGrowthEntities.kt` | `branches` | `sites` (`CON-01`, `M47`) | موجود (`sites` في `0001`) | `V1.1` |
+| 31 | `CommercialGrowthEntities.kt` | `recurring_invoice_templates` | `recurring_templates` | مخطط لاحقاً | `V1.1` |
+| 32 | `CommercialGrowthEntities.kt` | `installment_plans` | `installment_plans` | مخطط لاحقاً | `V1.1` |
+| 33 | `CommercialGrowthEntities.kt` | `installment_items` | `installment_schedules` | مخطط لاحقاً | `V1.1` |
+| 34 | `CommercialGrowthEntities.kt` | `workspace_invites` | `workspace_invitations` | مخطط لاحقاً | `V1.0` |
+| 35 | `CommercialV6Entities.kt` | `document_counters` | `document_sequence_counters` (`M50`) | موجود (`0002`) | `V1.0` |
+| 36 | `CommercialV6Entities.kt` | `payment_allocations` | `invoice_payment_allocations` | موجود (`0004`) | `V1.0` |
+| 37 | `CommercialV6Entities.kt` | `voucher_lines` | `cash_receipt_lines` + `payment_lines` | مخطط لاحقاً | `V1.0` |
+| 38 | `CommercialV6Entities.kt` | `item_barcodes` | `item_barcodes` | مخطط لاحقاً | `V1.1` |
+| 39 | `CommercialV6Entities.kt` | `item_price_tiers` | `item_price_tiers` | مخطط لاحقاً | `V1.1` |
+| 40 | `CommercialV6Entities.kt` | `stock_count_sessions` | `stock_counts` (`M21`) | مخطط لاحقاً | `V1.0` |
+| 41 | `CommercialV6Entities.kt` | `stock_count_lines` | `stock_count_lines` (`M21`) | مخطط لاحقاً | `V1.0` |
+| 42 | `EnterpriseEntities.kt` | `cash_sessions` | `pos_sessions` / `cash_sessions` (`M24`, `M25`) | مخطط لاحقاً | `V1.1` |
+| 43 | `EnterpriseEntities.kt` | `trade_orders` | `quotations`, `sales_orders`, `purchase_orders` (`M08/09/14`) | مخطط لاحقاً | `V1.1` |
+| 44 | `EnterpriseEntities.kt` | `trade_order_lines` | سطور العروض وأوامر البيع/الشراء | مخطط لاحقاً | `V1.1` |
+| 45 | `EnterpriseEntities.kt` | `credit_debit_notes` | `sales_returns` + `purchase_returns` (`M12/M17`) | مسارات API في OpenAPI (`sales/purchase-returns`) | `V1.0` |
+| 46 | `EnterpriseEntities.kt` | `units_of_measure` | `units_of_measure` (`M22`) | موجود (`0003`) | `V1.0` |
+| 47 | `EnterpriseEntities.kt` | `employees` | `employees` (`M36`, `M37`) | مخطط لاحقاً | `V1.2` |
+| 48 | `EnterpriseEntities.kt` | `payroll_runs` | `payroll_runs` (`M38`) | مخطط لاحقاً | `V1.2` |
+| 49 | `EnterpriseEntities.kt` | `payroll_lines` | `payroll_lines` (`M38`) | مخطط لاحقاً | `V1.2` |
+| 50 | `EnterpriseEntities.kt` | `expense_claims` | `expense_claims` (`M34`) | مخطط لاحقاً | `V1.2` |
+| 51 | `EnterpriseEntities.kt` | `local_users` | `workspace_memberships` + `accounting_entity_memberships` | موجود (`0001`) | `V1.0` |
+| 52 | `EnterpriseEntities.kt` | `approval_requests` | `approval_instances` (`M45`) | موجود (`0004`) | `V1.2` |
+| 53 | `EnterpriseEntities.kt` | `backup_records` | `backup_jobs` (`M56`) | مخطط لاحقاً | `V1.0` |
+| 54 | `PrintingAndAttachmentsV7Entities.kt` | `printer_profiles` | إعدادات طباعة العميل `A4/80mm` (`M59/M60`) | مخصص للعميل | `V1.1` |
+| 55 | `PrintingAndAttachmentsV7Entities.kt` | `document_attachments` | `attachments` + `media_assets` (`0007`) | `media_assets` موجود (`0007` — `FORCE RLS`) | `V1.1` |
+| 56 | `RentalAndMonetizationEntities.kt` | `rental_assets` | `rental_assets` (`M44`) | مخطط لاحقاً | `V1.2` |
+| 57 | `RentalAndMonetizationEntities.kt` | `rental_contracts` | `rental_contracts` (`M44`) | مخطط لاحقاً | `V1.2` |
+| 58 | `RentalAndMonetizationEntities.kt` | `rental_installments` | `rental_installments` (`M44`) | مخطط لاحقاً | `V1.2` |
+| 59 | `RentalAndMonetizationEntities.kt` | `rental_maintenance_logs` | `rental_maintenance_logs` (`M44`) | مخطط لاحقاً | `V1.2` |
+| 60 | `RentalAndMonetizationEntities.kt` | `quota_usage_counters` | `quota_usage_counters` (`CON-12`) | مخطط لاحقاً | `V1.1` |
+| 61 | `RentalAndMonetizationEntities.kt` | `local_license_state` | `license_grants` (`CON-12`) | مخطط لاحقاً | `V1.1` |
+| 62 | `RentalAndMonetizationEntities.kt` | `pending_feedback_queue` | `feedback_submissions` | مخطط لاحقاً | `V1.1` |
+| 63 | `SyncOutboxV8Entity.kt` | `sync_outbox` | `/api/v1/sync/*` (`M57` — Android `Cloud-Linked` بعد `TD-06`) | مخطط في `Batch 9` | `V2.0` |
 
 ---
 
-## 3. الجرد الكامل للجداول الـ 41 المتحققة نصياً في `migrations/0001..0039` (`CODE PRESENT — RUNTIME NOT VERIFIED`)
+## 3. الجرد الكامل لجداول `backend-core` الحالية (`32` جدولاً في `0001..0007.sql`)
 
-تم فحص ملفات SQL الخام الـ 39 في الأرشيف (`mizan-accounting-pwa @ 226c7c1a`) وتأكيد تطابقها `41/41` مع `src/db/schema.ts` وبصفر أعمدة عائمة:
-
-1. **الهوية والمنشآت والمساحات والعضويات (11 جدولاً):** `auth_users`, `auth_sessions`, `auth_password_resets`, `app_user_profiles`, `companies`, `company_members`, `company_active_owner_counts`, `company_invitations`, `workspaces`, `workspace_memberships`, `accounting_entities`, `accounting_entity_memberships`, `accounting_entity_active_owner_counts` *(13 جدولاً إجمالاً مع احتساب جداول الانتقال `legacy` التي يُنظّف منها ما لا يلزم في Greenfield وفق `CON-01` و`Firebase Auth`)*.
-2. **النواة المحاسبية والعملات والفترات والتدقيق (10 جداول):** `currencies`, `exchange_rates`, `fiscal_periods`, `company_entry_counters`, `accounting_entity_entry_counters`, `ledger_accounts`, `journal_entries`, `postings`, `journal_drafts`, `journal_draft_lines`, `audit_logs` *(11 جدولاً)*.
-3. **المخزون والتجاري والفوترة (10 جداول):** `parties`, `tax_rates`, `warehouses`, `inventory_items`, `warehouse_stock`, `inventory_fifo_layers`, `stock_movements`, `inventory_projection_applications`, `invoices`, `invoice_lines`, `invoice_payment_allocations` *(11 جدولاً)*.
-4. **الخزينة والأصول والمرفقات (6 جداول):** `treasury_accounts`, `vouchers`, `bank_reconciliations`, `fixed_assets`, `depreciation_runs`, `attachments`.
-- **الإجمالي الفعلي الدقيق:** `13 + 11 + 11 + 6 = 41` جدول PostgreSQL (`41/41` مطابقة مع `src/db/schema.ts`).
+- **`0001_roles_and_tenant_hierarchy.sql` (`10` جداول):** `principals`, `workspaces`, `workspace_memberships`, `accounting_entities`, `accounting_entity_memberships` *(RLS)*, `legal_entities`, `accounting_entity_legal_entity_links` *(RLS)*, `sites` *(RLS)*, `role_definitions`, `role_permissions`.
+- **`0002_accounting_core_and_append_only.sql` (`9` جداول — جميعها `FORCE RLS`):** `currencies`, `exchange_rates`, `ledger_accounts`, `fiscal_periods`, `document_sequence_counters`, `journal_entries`, `postings`, `idempotency_records`, `audit_logs`.
+- **`0003_parties_inventory_and_warehouses.sql` (`6` جداول — `5` `FORCE RLS` + `workspace_party_identities`):** `workspace_party_identities`, `accounting_entity_party_links` *(RLS)*, `units_of_measure` *(RLS)*, `items` *(RLS)*, `warehouses` *(RLS)*, `stock_movements` *(RLS)*.
+- **`0004_commercial_treasury_and_attribution.sql` (`6` جداول — جميعها `FORCE RLS`):** `sales_invoices`, `sales_invoice_lines`, `cash_receipts`, `invoice_payment_allocations`, `document_state_events`, `approval_instances`.
+- **`0005` و`0006`:** تطبيق `ENABLE + FORCE RLS` على `23` جدولاً معزولاً + `v_trial_balance (security_invoker = true)` وتحصينات وقت التشغيل.
+- **`0007_media_assets_and_profiles.sql` (`1` جدول — `FORCE RLS`):** `media_assets` (صورة الملف الشخصي وشعار المنشأة مع فحص الصلاحيات وعزل المستأجرين).
+- **المجموع المقاس:** **`32`** جدولاً (`24` بـ `ENABLE + FORCE RLS` + `8` جداول عالمية/عضويات/أدوار، `0` أعمدة `FLOAT/REAL/DOUBLE`). **حالة التطبيق على Cloud SQL حي:** `NOT VERIFIED` (`CON-06`).
 
 ---
 
-## 4. مصفوفة التقاطع الكاملة لوحدات Codex الستين (`M01..M60`) وتوزيعها المرحلي (`CON-03: ALL`)
+## 4. مصفوفة التقاطع الكاملة للوحدات الستين (`M01..M60`) + الامتدادات (`EXT-*`)
 
-| # | الوحدة (`Codex M01..M60`) | المسار المعياري | Android `Room v8` | SQL `0001..0039` | المرحلة المستهدفة |
+| # | الوحدة | المسار المعياري | Android `Room v8` | `backend-core` (`0001..0007`) | المرحلة المستهدفة |
 |---|---|---|---|---|---|
-| `M01` | General Ledger | `/ledger` | موجود | موجود (`0002..0026`) | `V1.0` |
-| `M02` | Chart of Accounts | `/accounts` | موجود | موجود (`0002..0021`) | `V1.0` |
-| `M03` | Journals & Financial Periods | `/journals`, `/periods` | موجود | جزئي (`fiscal_periods` موجود؛ `journals` يُضاف) | `V1.0` |
-| `M04` | Customers | `/parties?role=customer` | موجود | موجود (`parties`) | `V1.0` |
-| `M05` | Suppliers | `/parties?role=supplier` | موجود | موجود (`parties`) | `V1.0` |
-| `M06` | Unified Parties | `/parties` | موجود | موجود (`parties`) | `V1.0` |
+| `M01` | General Ledger | `/ledger`, `/journal-entries` | `CODE PRESENT` | `CODE PRESENT` (`0002`, OpenAPI) | `V1.0` |
+| `M02` | Chart of Accounts | `/accounts` | `CODE PRESENT` | `CODE PRESENT` (`0002`) | `V1.0` |
+| `M03` | Journals & Financial Periods | `/journals`, `/periods` | `CODE PRESENT` | `CODE PRESENT` (`fiscal_periods`) | `V1.0` |
+| `M04..M06` | Customers, Suppliers & Unified Parties | `/parties` | `CODE PRESENT` | `CODE PRESENT` (`0003`) | `V1.0` |
 | `M07` | CRM | `/leads`, `/opportunities` | غير موجود | غير موجود | `V2.0` |
-| `M08` | Quotations | `/quotations` | موجود (`trade_orders`) | غير موجود | `V1.1` |
-| `M09` | Sales Orders | `/orders` | موجود (`trade_orders`) | غير موجود | `V1.1` |
-| `M10` | Sales & Invoicing | `/sales-invoices` | موجود (`invoices`) | موجود (`invoices` يُفصل وفق `CON-08`) | `V1.0` |
-| `M11` | Delivery | `/deliveries` | جزئي | غير موجود | `V1.0` |
-| `M12` | Sales Returns | `/sales-returns` | موجود (`credit_debit_notes`) | غير موجود | `V1.0` |
-| `M13` | Purchasing Requests | `/purchase-requests` | غير موجود | غير موجود | `V1.1` |
-| `M14` | Purchase Orders | `/purchase-orders` | موجود (`trade_orders`) | غير موجود | `V1.1` |
-| `M15` | Receiving | `/goods-receipts` | جزئي | غير موجود | `V1.0` |
-| `M16` | Supplier Invoices | `/supplier-invoices` | موجود (`invoices`) | موجود (`invoices` يُفصل وفق `CON-08`) | `V1.0` |
-| `M17` | Purchase Returns | `/purchase-returns` | موجود (`credit_debit_notes`) | غير موجود | `V1.0` |
-| `M18` | Inventory | `/stock`, `/items` | موجود | موجود (`0006/0033/0035`) | `V1.0` |
-| `M19` | Warehouses | `/warehouses` | **محصّن ومختبر (`Batch 1`)** | موجود (`0006/0031`) | `V1.0` |
-| `M20` | Stock Transfers | `/transfers` | موجود | موجود (`stock_movements`) | `V1.0` |
-| `M21` | Stock Adjustments & Counts | `/counts`, `/adjustments` | موجود (`stock_count_*`) | جزئي (`stock_movements`) | `V1.0` |
-| `M22` | Units of Measure | `/uoms` | موجود (`units_of_measure`) | غير موجود | `V1.0` |
-| `M23` | Costing & Valuation | `/valuation`, `/cost-policies` | موجود (`fifo_layers`) | موجود (`inventory_fifo_layers`) | `V1.0` |
-| `M24` | POS | `/pos/sessions`, `/pos/sales` | موجود (`cash_sessions`) | غير موجود | `V1.1` |
-| `M25` | Cash Management | `/cash-accounts`, `/cash-events` | موجود | موجود (`treasury_accounts`) | `V1.0` |
-| `M26` | Treasury | `/treasury/transactions` | موجود | موجود (`0036/0037`) | `V1.0` |
-| `M27` | Banks | `/bank-accounts` | موجود | موجود (`treasury_accounts`) | `V1.0` |
-| `M28` | Receipts & Payments | `/cash-receipts`, `/payments` | موجود (`vouchers`) | موجود (`vouchers` يُفصل وفق `CON-08`) | `V1.0` |
-| `M29` | Bank Reconciliation | `/bank-statements`, `/reconciliations` | موجود | موجود (`bank_reconciliations`) | `V1.0` |
-| `M30` | Receivables (AR) | `/receivables`, `/allocations` | موجود (`payment_allocations`) | موجود (`invoice_payment_allocations`) | `V1.0` |
-| `M31` | Payables (AP) | `/payables`, `/allocations` | موجود (`payment_allocations`) | موجود (`invoice_payment_allocations`) | `V1.0` |
-| `M32` | Fixed Assets | `/assets` | موجود | موجود (`0006/0010/0038`) | `V1.0` |
-| `M33` | Depreciation | `/depreciation-runs` | موجود | موجود (`0006/0038`) | `V1.0` |
-| `M34` | Expenses | `/expenses` | موجود (`expense_claims`) | غير موجود | `V1.2` |
-| `M35` | Revenues | `/revenue-schedules` | جزئي | غير موجود | `V1.2` |
-| `M36` | HR | `/employees`, `/leave` | موجود (`employees`) | غير موجود | `V1.2` |
-| `M37` | Employees | `/employees` | موجود (`employees`) | غير موجود | `V1.2` |
-| `M38` | Payroll | `/payroll-runs` | موجود (`payroll_*`) | غير موجود | `V1.2` |
-| `M39` | Projects | `/projects` | غير موجود | غير موجود | `V2.0` |
-| `M40` | Time Tracking | `/time-entries` | غير موجود | غير موجود | `V2.0` |
-| `M41` | Work Orders | `/work-orders` | غير موجود | غير موجود | `V2.0` |
-| `M42` | Manufacturing | `/boms`, `/production-orders` | غير موجود | غير موجود | `V2.0` |
-| `M43` | Bookings | `/bookings` | غير موجود | غير موجود | `V1.2` |
-| `M44` | Rentals & Lease-to-Own | `/rentals` | موجود (`4` جداول `rental_*`) | غير موجود | `V1.2` |
-| `M45` | Approvals | `/approvals` | موجود (`approval_requests`) | غير موجود | `V1.2` |
-| `M46` | Workflows | `/workflow-definitions` | غير موجود | غير موجود | `V2.0` |
-| `M47` | Branch Management (`Sites`) | `/sites` | موجود (`branches`) | غير موجود | `V1.1` |
-| `M48` | Roles & Permissions (`173`) | `/roles`, `/permission-grants` | جزئي (`25` صلاحية) | جزئي (عضويات + RLS) | `V1.0` |
-| `M49` | Attachments | `/attachments` | موجود (`document_attachments`) | موجود (`0006`؛ يؤجل GCS وفق `CON-06`) | `V1.1` |
-| `M50` | Document Centre | `/documents/search`, `/document-sequences` | جزئي (`document_counters`) | غير موجود | `V1.1` |
-| `M51` | Notifications | `/notifications` | غير موجود | غير موجود | `V1.1` |
-| `M52` | Reports & Analytics | `/reports/{id}` | موجود | موجود (`src/api/reports.ts` + `0004`) | `V1.0` |
-| `M53` | Integrations | `/integrations` | غير موجود | غير موجود | `V2.0` |
-| `M54` | API Management | `/api-credentials` | غير موجود | غير موجود | `V2.0` |
-| `M55` | Audit & Compliance | `/audit-events` | موجود (`audit_logs`) | موجود (`audit_logs`) | `V1.0` |
-| `M56` | Backup & Restore | مسارات/عمليات مشغّل | موجود (`.mizanbak v3` + `backup_records`) | موجود (`backup/export,verify,restore-drill`) | `V1.0` |
-| `M57` | Offline Operations & Sync | `/sync/batches`, `/sync/operations/{id}` | جزئي (`sync_outbox` — Android `Cloud-Linked` فقط؛ الويب `Online-Only`) | غير موجود | `V2.0` |
-| `M58` | PDF & CSV Export | تصدير آمن (`Formula Injection Guard`) | موجود | موجود (`src/accounting/export.ts`) | `V1.0` |
-| `M59` | A4 Printing | طباعة العميل + معاينة | موجود | موجود (في Flutter/React) | `V1.1` |
-| `M60` | Thermal Printing 80 mm | طباعة حرارية `ESC/POS` | موجود (`printer_profiles`) | غير موجود | `V1.1` |
-| `EXT-AI` | Server Gemini Governance (`CON-07`) | `/api/v1/ai/advisor`, `/api/v1/ai/invoice-scan` | موجود على العميل (**يلزم نقله للخادم**) | غير موجود | `V1.0` |
-| `EXT-MON` | Local Wallets & Licensing (`CON-12`) | إعدادات التسييل والتراخيص | موجود (`MonetizationConfig` + `quota/license`) | غير موجود | `V1.1` |
+| `M08..M09` | Quotations & Sales Orders | `/quotations`, `/orders` | `CODE PRESENT` (`trade_orders`) | غير موجود | `V1.1` |
+| `M10..M12` | Sales Invoices, Delivery & Returns | `/sales-invoices`, `/sales-returns` | `CODE PRESENT` | `CODE PRESENT` (`0004`, OpenAPI) | `V1.0` |
+| `M13..M17` | Purchasing, PO, Receiving, Supplier Invoices & Returns | `/supplier-invoices`, `/purchase-returns` | `CODE PRESENT` (جزئي للطلبات) | جزئي (`purchase-returns` OpenAPI) | `V1.0 / V1.1` |
+| `M18..M23` | Inventory, Warehouses (`CON-05`), Transfers, Counts, UoM, Costing | `/warehouses`, `/items`, `/stock` | `CODE PRESENT` (`M19` محصّن) | `CODE PRESENT` (`0003`) | `V1.0` |
+| `M24` | POS | `/pos/sessions`, `/pos/sales` | `CODE PRESENT` (`cash_sessions`) | غير موجود | `V1.1` |
+| `M25..M31` | Cash, Treasury, Banks, Receipts/Payments, Reconciliation, AR/AP | `/cash-receipts`, `/allocations` | `CODE PRESENT` | جزئي (`cash_receipts` + `allocations` في `0004`) | `V1.0` |
+| `M32..M33` | Fixed Assets & Depreciation | `/assets`, `/depreciation-runs` | `CODE PRESENT` | غير موجود | `V1.0` |
+| `M34..M38` | Expenses, Revenues, HR, Employees, Payroll | `/expenses`, `/payroll-runs` | `CODE PRESENT` | غير موجود | `V1.2` |
+| `M39..M43` | Projects, Time, Work Orders, Manufacturing, Bookings | `/projects`, `/bookings` | غير موجود | غير موجود | `V1.2 / V2.0` |
+| `M44` | Rentals & Lease-to-Own | `/rentals` | `CODE PRESENT` (`4` جداول) | غير موجود | `V1.2` |
+| `M45..M46` | Approvals & Workflows | `/approvals`, `/workflows` | `CODE PRESENT` (`approval_requests`) | `CODE PRESENT` (`approval_instances` في `0004`) | `V1.2 / V2.0` |
+| `M47` | Branch Management (`Sites`) | `/sites` | `CODE PRESENT` (`branches`) | `CODE PRESENT` (`sites` في `0001`) | `V1.1` |
+| `M48` | Roles & Permissions (`173`) | `/roles`, `/permission-grants` | `CODE PRESENT` (محصّن في Batch 2) | `CODE PRESENT` (**عيب `CONF-06 OPEN`**) | `V1.0` |
+| `M49..M50` | Attachments & Document Centre | `/attachments`, `/document-sequences` | `CODE PRESENT` | `CODE PRESENT` (`0002`, `0007`) | `V1.1` |
+| `M51..M54` | Notifications, Reports, Integrations, API Management | `/reports/{id}` | جزئي (التقارير موجودة) | `v_trial_balance` (`0005`) | `V1.0..V2.0` |
+| `M55..M56` | Audit & Compliance, Backup & Restore | `/audit-events`, `.mizanbak v3` | `CODE PRESENT` | `CODE PRESENT` (`audit_logs`, OpenAPI) | `V1.0` |
+| `M57` | Offline Operations & Sync | `/sync/*` (`Cloud-Linked` فقط) | جزئي (`Fail-Closed` — `TD-06 OPEN`) | غير موجود | `V2.0` |
+| `M58..M60` | PDF/CSV Export, A4 & 80mm Thermal Printing | طباعة وتصدير آمن | `CODE PRESENT` (`DEVICE = NOT VERIFIED`) | مخطط للويب في `Batch 8` | `V1.0 / V1.1` |
+| `EXT-AI` | Server Gemini Governance (`CON-07`) | `/entities/{ae_id}/ai/*` | `ServerAiGateway` Fail-Closed (`AUD-10 OPEN`) | `CODE PRESENT` (عيب `CONF-06` يؤثر على `ai.*`) | `V1.0` |
+| `EXT-MON` | Local Wallets & Licensing (`CON-12`) | إعدادات محلية قابلة للتهيئة | `CODE PRESENT` (`MonetizationConfig`) | مخطط لاحقاً | `V1.1` |
+| **`EXT-DEV`** | **Device Integration & User Media (`Batch 5`)** | `/profile/avatar`, `/entities/{ae_id}/logo`, `/media-assets/{asset_id}` | `CODE PRESENT` (`FinancialCalculator`, `MediaIdentityRepository`, `ContactPickerParser`, `Camera` — `DEVICE = NOT VERIFIED`) | `CODE PRESENT` (`0007`, `media-validator.ts`, OpenAPI) | `V1.0 / V1.1` |
 
 ---
 
-## 5. سجل الديون التقنية المرقّمة — التقييم المستقل المحدّث (`Batch 1 Independent Re-Evaluation`)
+## 5. سجل الديون التقنية المرقّمة (`TD-01..TD-07`)
 
-> **المرجع التفصيلي للأدلة السطرية والعيوب الجديدة المكتشفة (`AUD-01..AUD-11`):** `docs/v2_migration/ANDROID_COMPLIANCE_AND_SECURITY_AUDIT_REPORT.md`
+تبقى حالة الديون التقنية المرجعية متسقة مع [`MIZAN_REFERENCE_CONFLICT_REGISTER.md`](../governance/MIZAN_REFERENCE_CONFLICT_REGISTER.md):
+- **`TD-01` (`CON-10`):** مغلق في عميل Android (`Fail-Closed`)؛ **`AUD-08` مفتوح (`OPEN`)** لقواعد `firestore.rules`.
+- **`TD-02` (`CON-11`):** مغلق محلياً (`requestHash` إلزامي وعزل `Standalone`)؛ لا يوجد عميل REST سحابي بعد (`Batch 9`).
+- **`TD-03` (`CON-07`):** أُزيل استدعاء Gemini المباشر من كود Kotlin؛ **`AUD-10` مفتوح (`OPEN`)** لتبعية `libs.firebase.ai` في `app/build.gradle.kts`.
+- **`TD-04` (`CON-04`):** حُصّنت مستودعات Android في `Batch 2` (`EXECUTOR REPORT`)؛ وظهرت فجوة `CONF-06 (PERM-SLICE)` في `backend-core/src/security/permissions.ts` (**`OPEN`** لـ `Batch 6`).
+- **`TD-05` (`CON-13`):** القوالب والضرائب الاختيارية منفّذة في `CompanyProvisioningRepository`؛ **`AUD-09` مفتوح (`OPEN`)** لتوحيد `minor_unit_scale` و`QTY_SCALE`.
+- **`TD-06` (`CON-02`):** **`OPEN / UNDECIDED`** مع حفظ حد `OD-2026-12-13-02` المثبت (المسودات الأوفلاين غير مرحّلة).
+- **`TD-07` (`CON-14`):** **`OPEN` (مجدول لـ `V2.0`)** — تشفير `SQLCipher` لقاعدة Room الحية دون كسر `Room v8`.
 
-| المعرّف | موقع الفجوة | القرار الحاكم | الحالة والأدلة الفعلية بعد التدقيق المستقل |
-|---|---|---|---|
-| `TD-01` | `CloudSyncRepository.kt` + `firestore.rules` | `CON-10` | **PARTIALLY CLOSED — CLIENT `TEST VERIFIED` / SERVER `CON-10 GAP OPEN` (`AUD-08`)** — أُوقفت المسارات المالية في عميل Android بوضع Fail-Closed (`FIRESTORE_FINANCIAL_LEDGER_PROHIBITED`) مع إبقاء 4 دوال غير مالية (`users`, `subscription`, `quotaUsage`, `beta_feedback`)، ومغطى محلياً بـ `Adr023TechnicalDebtClosureTest.td01_*`. **لكن `firestore.rules:327-452` لا يزال يسمح بالكتابة المالية المباشرة للأعضاء النشطين ذوي الأدوار المخوّلة (`owner/admin/accountant/operator`) بالمخالفة لـ `CON-10`** (بانتظار قرار المالك لتقييده). |
-| `TD-02` | `SyncOutboxRepository.kt` | `CON-10`, `CON-11` | **CLOSED LOCALLY (`TEST VERIFIED`) — CLOUD SYNC `NOT VERIFIED`** — فُرضت بصمة `SHA-256` غير فارغة (`OUTBOX_REQUEST_HASH_REQUIRED`) وفُصل الدفتر المحلي المستقل (`LOCAL_COMMITTED` / `STANDALONE_LOCAL_LEDGER_ISOLATED`). لا يوجد عميل REST سحابي نحو PostgreSQL بعد، ودالة `clearSyncedHistory` تحتاج RBAC. |
-| `TD-03` | `AiFinancialDomain.kt`, `AiInvoiceScannerViewModel.kt`, `AiFinancialAdvisorViewModel.kt`, `app/build.gradle.kts` | `CON-07` | **CLOSED IN KOTLIN CLIENT (`TEST VERIFIED`) — GRADLE DEP & SERVER GATEWAY OPEN (`AUD-10` / `NOT VERIFIED`)** — أُزيلت جميع استدعاءات `Firebase.ai.generativeModel` من كود Kotlin ووُجّهت عبر `ServerAiGateway` (`UnconfiguredServerAiGateway` Fail-Closed) و`AiPrivacySanitizer`. تبقى تبعية `implementation(libs.firebase.ai)` في `app/build.gradle.kts:112` (بانتظار قرار المالك)، ولم تُنفّذ بوابة الخادم الفعلية بعد. |
-| `TD-04` | `InventoryAndGovernanceRepository.kt`, `LedgerRepository.kt`, `CommercialRepository.kt`, `RentalLeaseRepository.kt`, `ImportStagingRepository.kt`, `DomainModels.kt` | `CON-04`, `CON-13`, `ADR-007` | **PARTIALLY CLOSED — OPEN CRITICAL/HIGH DEFECTS (`AUD-01`, `AUD-02`, `AUD-05`)** — أُغلق فقط `resolveInventoryVarianceAccountId` و`createLedgerAccount`/`toggleArchiveAccount`. **أثبت التدقيق المستقل (`15/15`) غياباً كاملاً لـ RBAC والعضوية الحية في `11` مستودعاً (`8` مالية/تجارية + `3` تشغيلية/مساعدة) وتطبيقاً جزئياً في `1` (`7` دوال مكشوفة منها `5` بـ `"owner"` في `InventoryAndGovernanceRepository`) وPIN/Maker-Checker فقط في `2`، وبقاء `"usr-owner"` في `DomainModels`/`LedgerRepository`/`CommercialRepository`، وأكواد حسابات صلبة في `RentalLeaseRepository.kt:183` و`ImportStagingRepository.kt:260`!** |
-| `TD-05` | `CompanyProvisioningRepository.kt` | `CON-13` | **CLOSED (`BUILD VERIFIED` / `TEST VERIFIED`)** — `ProvisioningTemplateOptions.EMPTY` و`includeOptionalPresetTaxRates = false` يعملان بصورة صحيحة. أُدرج تباين `minorUnitScale` (`0..4` مقابل `0..6` في `MoneyEngine` — `AUD-09`) ضمن قرارات المالك المطلوبة. |
-| `TD-06` | `src/pwa/offlineDrafts.ts` و`src/pwa/offlineSync.ts` في أرشيف الويب المنفصل | `CON-02` *(بلا قرار حذف صريح)* | **OPEN / UNDECIDED (`PROHIBITED WITHOUT OWNER DECISION`)** — الملفان غير موجودين في مستودع Android الحالي، ولا يوجد قرار مالك صريح يحسم حذفهما؛ يُمنع تنفيذه ضمنياً حتى قرار مستقل. |
-| `TD-07` | غياب تشفير `SQLCipher` أثناء السكون على قاعدة Room الحية | `CON-14` | **OPEN (مرحلة `V2.0`)** — جدولة خطة تشفير `SQLCipher + Argon2id/HKDF` بدون فقد بيانات في مرحلة `V2.0` دون كسر `Room v8`. |
+---
+
+## 6. مصفوفة متطلبات الإثراء المستلهمة من التطبيقات المرجعية (`2.745` و`دفترة 2.4.5`)
+
+> **ضابط الملكية الفكرية والأدلة:** الجدول التالي يوثّق **الأفكار والمتطلبات التشغيلية فقط** المستلهمة من الدراسات المحلية (`b0e98054.md`, `6b15300a.md`, `9474ab71`, `554a1367`, `71a9e525`) دون نسخ أي كود أو أصول أو تصميم واجهة، ودون اعتبار تحليل APK دليلاً تشغيلياً.
+
+| المجال / الميزة المستلهمة | المصدر المرجعي | الهدف التشغيلي داخل `MIZAN ERP` | التوافق مع `ADR-023` | أولوية الإصدار | المنصة | الأثر على `Room v8` و`PostgreSQL` | قرار مالك مطلوب؟ |
+|---|---|---|---|---|---|---|---|
+| لوحة تحكم واختصارات يومية قابلة للتخصيص + دليل «تعلّم ميزان» | `2.745` (`§3.1`) + `دفترة` (`71a9e525`) | تسريع الوصول لعمليات التاجر اليومية وتبسيط الإعداد الأولي | متوافق 100% (طبقة UI فقط) | `V1.1` | Android + Web | صفر تغيير على `Room v8` أو PG | لا |
+| تحسين دورة الفواتير وحالات المستند (`Draft → Approved → Posted → Reversed`) | `2.745` (`§3.2`) + `دفترة` | وضوح سير العمل ومنع تعديل المرحّل والربط بـ `document_state_events` | متوافق 100% (قيد مزدوج + `Append-Only`) | `V1.0 / V1.1` | Android + Web + Backend | `0004` موجود؛ `Room v8` ثابت | تأكيد `CONF-08` لتفاصيل التوثيق |
+| المدفوعات المختلطة والدفعات الجزئية في الفاتورة وPOS | `2.745` (`§3.3`) | السداد بأكثر من وسيلة (نقدي + بنكي + آجل) مع توزيع آلي بـ `BIGINT` | متوافق بشرط سطور تخصيص ذرية (`invoice_payment_allocations`) | `V1.1` | Android + Web + Backend | لا تغيير على `Room v8` (`payment_allocations` موجود)؛ توسعة PG | لا |
+| السندات متعددة الحسابات والتوزيعات | `2.745` (`§3.4`) | سند قبض/صرف واحد يوزّع على عدة حسابات أو أطراف بتوازن صارم | متوافق (`voucher_lines` + `postings` متوازنة) | `V1.1` | Android + Web + Backend | `voucher_lines` موجود في `Room v8`؛ ترحيل PG لاحق | لا |
+| كشوف الحساب التفصيلية والرصيد الافتتاحي وتحليلات الأعمار (`AR/AP Aging`) | `2.745` (`§3.5`, `§3.9`) + `دفترة` | تقارير SQL حية دقيقة مع عزل المنشأة والعملات | متوافق (`security_invoker` views + `BIGINT`) | `V1.0` | Android + Web + Backend | صفر تغيير على `Room v8`؛ Views في PG | لا |
+| الأصناف متعددة الوحدات والباركود وشرائح الأسعار | `2.745` (`§3.6`) | تسريع البيع والجرد مع ضبط `unit_scale` دون فواصل عائمة | متوافق بعد حسم `CONF-03 (AUD-09)` | `V1.1` | Android + Web + Backend | `item_barcodes` و`item_price_tiers` موجودة في `Room v8` | نعم (`CONF-03 / AUD-09`) |
+| المخازن وحركة الأصناف والجرد الدوري | `2.745` (`§3.7`) | حراس المستودعات السبعة (`CON-05`) ومطابقة فروق الجرد مع GL | متوافق (مُثبّت كمعيار `CON-05`) | `V1.0` | Android + Web + Backend | `0003` موجود؛ `Room v8` ثابت | لا |
+| الصرافة السريعة والتحويلات متعددة العملات مع `Append-Only` | `2.745` (`§3.8`) | تحويل عملات سريع بسعر صرف مثبت تاريخياً وحساب فروق الصرف | متوافق (`OD-2026-12-13-01` + `22` متجهاً محاسبياً) | `V1.0 / V1.1` | Android + Web + Backend | `0002` + `Room v8` ثابتان | لا |
+| تصدير PDF / CSV المحمي من `Formula Injection` ومشاركة المستندات | `2.745` (`§3.10`, `§3.14`) | مشاركة الفواتير والكشوف بأمان دون صلاحيات تخزين عامة | متوافق (`Photo Picker` + `FileProvider` + CSV Guard) | `V1.0 / V1.1` | Android + Web | صفر تغيير على `Room v8` | لا |
+| الطباعة الحرارية `80mm` وإدارة ملفات الطابعات | `2.745` (`§3.11`) | دعم طابعات الإيصالات `ESC/POS` بملفات تعريف محفوظة | متوافق (Android أصلي + Web عبر Print/Bridge) | `V1.1` | Android (موجود) + Web | `printer_profiles` موجود في `Room v8` | اختبار جهاز فعلي (`DEVICE VERIFIED`) |
+| مؤشر حالة الاتصال والنسخ الاحتياطي المشفر والاستعادة المعزولة | `2.745` (`§3.12`) | شفافية `LOCAL_COMMITTED` مقابل `CLOUD_POSTED` + `.mizanbak v3` | متوافق (`CON-02`, `CON-11`, `OD-2026-12-13-02`) | `V1.0 / V2.0` | Android + Web | يتأثر بقرار `TD-06` و`TD-07 (SQLCipher)` | نعم (`CONF-01 / TD-06`) |
+| الآلة الحاسبة المالية وهوية المستخدم وشعار المنشأة واستيراد جهات الاتصال | `Batch 5` + متطلبات المالك | أدوات مساعدة دقيقة وسريعة دون المساس بالدفتر أو صلاحيات Google Play | متوافق (`BigDecimal`, صفر `READ_CONTACTS`, `0007` RLS) | `V1.0 / V1.1` | Android + Web + Backend | `0007` موجود؛ `Room v8` ثابت | تأكيد `CONF-08 (OD-04)` + جهاز فعلي |
