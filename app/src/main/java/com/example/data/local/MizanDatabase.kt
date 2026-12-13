@@ -819,6 +819,27 @@ abstract class MizanDatabase : RoomDatabase() {
                 END;
                 """.trimIndent()
             )
+            // Owner Decision 1 (AUD-04, 2026-12-13): exchange_rates is strictly append-only;
+            // corrections must insert a new revision (supersedesId) while preserving historical rows.
+            // Installed at runtime in onCreate/onOpen without modifying Room v8 schema or migrations.
+            db.execSQL(
+                """
+                CREATE TRIGGER IF NOT EXISTS trg_exchange_rates_no_update
+                BEFORE UPDATE ON exchange_rates
+                BEGIN
+                    SELECT RAISE(ABORT, 'APPEND_ONLY_VIOLATION: exchange_rates cannot be updated; add a new revision instead');
+                END;
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TRIGGER IF NOT EXISTS trg_exchange_rates_no_delete
+                BEFORE DELETE ON exchange_rates
+                BEGIN
+                    SELECT RAISE(ABORT, 'APPEND_ONLY_VIOLATION: exchange_rates cannot be deleted');
+                END;
+                """.trimIndent()
+            )
             db.execSQL(
                 """
                 CREATE TRIGGER IF NOT EXISTS trg_currencies_lock_scale_after_posting
