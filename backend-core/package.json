@@ -1,13 +1,14 @@
 {
   "name": "@mizan/backend-core",
-  "version": "2.0.0-batch3",
+  "version": "2.0.0-batch4",
   "private": true,
   "type": "module",
-  "description": "MIZAN ERP Unified Backend Core (ADR-023): BigInt Accounting Engine, Zod/OpenAPI 3.1 Contracts, 173-Permission RBAC, Hono Router, Drizzle ORM & Forward-Only PostgreSQL Migrations",
+  "description": "MIZAN ERP Unified Backend Core (ADR-023): BigInt Accounting Engine, Zod/OpenAPI 3.1 Contracts, 173-Permission RBAC, Hono Router, Drizzle ORM, Forward-Only PostgreSQL Migrations & Live PG RLS Adapter",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc",
     "test": "node --import tsx --test \"test/**/*.test.ts\"",
+    "test:pg": "node --import tsx --test \"test-pg/**/*.test.ts\"",
     "openapi:generate": "node --import tsx scripts/generate-openapi.ts",
     "sql:audit": "node --import tsx scripts/audit-sql-migrations.ts"
   },
@@ -21,6 +22,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
     "@types/node": "^22.13.10",
     "@types/pg": "^8.11.11",
     "tsx": "^4.19.3",

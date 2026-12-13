@@ -4,7 +4,7 @@
 -- Compatible with PostgreSQL 16 / 17 / 18 (verified via Batch 3 matrix)
 -- =============================================================================
 
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
+-- gen_random_uuid() is built into PostgreSQL 13+ core (no pgcrypto extension required)
 CREATE EXTENSION IF NOT EXISTS btree_gist;
 
 -- Three strict NOBYPASSRLS roles (CON-09)
@@ -151,13 +151,18 @@ DECLARE
 BEGIN
   IF OLD.role_code = 'owner' AND OLD.status = 'active'
      AND (TG_OP = 'DELETE' OR NEW.role_code <> 'owner' OR NEW.status <> 'active') THEN
+    -- Lock parent entity row to serialize concurrent owner demotions (PG forbids FOR UPDATE with aggregate COUNT)
+    PERFORM 1
+    FROM public.accounting_entities
+    WHERE id = OLD.accounting_entity_id
+    FOR UPDATE;
+
     SELECT COUNT(*) INTO remaining_owners
     FROM public.accounting_entity_memberships
     WHERE accounting_entity_id = OLD.accounting_entity_id
       AND role_code = 'owner'
       AND status = 'active'
-      AND id <> OLD.id
-    FOR UPDATE;
+      AND id <> OLD.id;
 
     IF remaining_owners = 0 THEN
       RAISE EXCEPTION 'LAST_ACTIVE_OWNER_REQUIRED: cannot remove or demote last active owner of accounting entity %',

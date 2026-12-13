@@ -57,9 +57,19 @@ BEGIN
   END LOOP;
 END $$;
 
--- Least-privilege runtime grants for mizan_app (CON-09)
+-- Least-privilege runtime grants for mizan_app and mizan_internal (CON-09)
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
-GRANT USAGE ON SCHEMA public TO mizan_app;
+GRANT USAGE ON SCHEMA public TO mizan_app, mizan_internal;
+GRANT EXECUTE ON FUNCTION public.fn_current_ae_id() TO mizan_app, mizan_internal;
+
+-- Read-only catalog & identity lookups for mizan_app
+GRANT SELECT ON
+  public.principals,
+  public.role_definitions,
+  public.role_permissions,
+  public.workspace_party_identities
+TO mizan_app;
+
 GRANT SELECT, INSERT, UPDATE ON
   public.workspaces,
   public.workspace_memberships,
@@ -94,6 +104,7 @@ TO mizan_app;
 
 -- Strictly SELECT-only for mizan_app on audit_logs & invoice_payment_allocations (writes via mizan_internal only)
 GRANT SELECT ON public.audit_logs, public.invoice_payment_allocations TO mizan_app;
+GRANT SELECT, INSERT ON public.audit_logs, public.invoice_payment_allocations TO mizan_internal;
 
 -- PostgreSQL 15+/16/17/18 security_invoker = true views (RLS respected for invoking role mizan_app!)
 CREATE OR REPLACE VIEW public.v_trial_balance
